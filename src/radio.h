@@ -1,5 +1,5 @@
 #pragma once
-// Internet radio: up to three MP3 streams, set on theorb.local/radio, played through the
+// Internet radio: up to five MP3 streams, set on theorb.local/radio, played through the
 // speaker from the Radio app. See radio.cpp for how the stream gets from the network to I2S.
 //
 // While a stream plays the network task fetches nothing else (main.cpp asks busy()): an HTTPS
@@ -10,7 +10,7 @@
 #include <stddef.h>
 
 namespace radio {
-    constexpr int MAX_STATIONS = 3;
+    constexpr int MAX_STATIONS = 5;
 
     void begin();                          // after audio_begin(): settings + the two tasks
 

@@ -75,8 +75,8 @@ them can be taken or left on its own.
 |---|---|
 | **12 apps** | Clock, Flight Tracker, Weather radar, Forecast, Earth, Satellites, MeshCore, Livestream, Radio, Stromnetz, Strompreis, Settings, plus a podcast notice and an alarm over any of them |
 | **Alarm clock** | Daily, to the quarter hour, set with the knob. A small bell on every dial while it is set; at the time a soft marimba that grows louder and wakes you even in night mode, answered with OK |
-| **Radio** | Up to three internet radio stations (MP3 streams) through the Orb's speaker, volume on the knob |
 | **Stromnetz, Strompreis** | Germany's power grid live (frequency, load, the power mix) and today's household power price where the Orb stands, hour by hour on the knob |
+| **Radio** | Up to five internet radio stations (MP3 streams) through the Orb's speaker, volume on the knob |
 | **Info** | Firmware version, IP address, WiFi and signal at a glance, from the app menu |
 | **10 themes** | Tagesring in four colours, Adventsring, RustyIron, Apfelfunk, Sauerland, Lüneburg, Rheintal. Installed from the browser, no SD card juggling |
 | **Night** | Themes with a night dial from sunset to sunrise; a night mode (half brightness, no sound) at hours you choose |
@@ -192,7 +192,7 @@ See [Livestream in detail](#livestream-in-detail) for what streams work.
 
 ### 📻 Radio
 
-Internet radio through the Orb's own speaker (2.47). A new Orb comes with WDR 2 as its first station (2.47.1). Enter up to three stations, each a name and an
+Internet radio through the Orb's own speaker (2.47). A new Orb comes with WDR 2 as its first station (2.47.1). Enter up to five stations, each a name and an
 MP3 stream address, at `http://theorb.local/radio`, which has the app's switch too. On the Orb, turn
 the knob to pick a station, then push the knob or tap the round button to play; while it plays the
 knob sets the volume and a push or tap stops it. The station's current title (ICY metadata) scrolls
@@ -402,7 +402,7 @@ language (2.45), share the start page's light look, and the start page is ordere
 | **`/night`** | Night mode: off, by the clock, or always, and the hours (2.43) |
 | **`/network`** | See the current WiFi, search for networks and move the Orb to another one. It tries the new one for up to 20 s and saves it only if it connected, otherwise it goes back by itself and says why |
 | **`/livestream`** | The Livestream app: on/off and the camera address |
-| **`/radio`** | The Radio app: on/off and up to three stations, each a name and a stream address (2.47) |
+| **`/radio`** | The Radio app: on/off and up to five stations, each a name and a stream address (2.47) |
 | **`/meshcore`** | The MeshCore app: on/off and which repeater it shows |
 | **`/podcast`** Podcast info | The new-episode notice: on/off, the podcast feed, and a test button |
 | **`/updatecheck`** | Ask GitHub now whether there is a newer firmware, with the way to install it |

@@ -3518,7 +3518,7 @@ static void handleLivestream() {
     g_web.send(200, "text/html", h);
 }
 
-// http://theorb.local/radio: the Radio app's stations (2.47.0). Up to three, each a name and an
+// http://theorb.local/radio: the Radio app's stations (2.47.0). Up to five, each a name and an
 // MP3 stream address; radio::setStation() checks and stores them, and a station playing right
 // now whose address changed is restarted on the new one.
 static void handleRadio() {
@@ -3536,7 +3536,7 @@ static void handleRadio() {
         saved = true;
     }
     String h;
-    h.reserve(4200);
+    h.reserve(6400);
     h += "<!doctype html><html><head><meta charset=utf-8>"
          "<meta name=viewport content='width=device-width,initial-scale=1'>"
          "<title>Radio</title><style>" WEB_CSS "</style></head><body>";
