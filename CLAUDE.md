@@ -1,183 +1,145 @@
-# The Orb OS — CLAUDE.md
+# CLAUDE.md
 
-> Named Capsule Radar until August 2026, and Plane Radar 2.0 before that. The rename
-> is display-only: the NVS namespace is still `capsuleradar` and always will be, the
-> mDNS name became `theorb.local` in 1.40, and the repo folder became `orb-os` on 2026-08-30
-> (origin was already `Ziplock78/orb-firmware`; `upstream` still points at socquique/capsule-radar).
-> See the note on the namespace in main.cpp before touching any of those.
->
-> The inherited product documents are gone as of 1.42: `docs/LISTING.md`,
-> `docs/MAKERWORLD.md` and `docs/FEATURES.md` described Quique Tortosa's flight-radar
-> gadget, not this, and README's body has been rewritten. One reference remains and is
-> deliberate: the community port credited at the bottom of README carries its own name,
-> because it is a third party's project.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Master context for Claude Code. Read this first, then `docs/` for detail.
+Firmware for **The Orb**: a round 466×466 AMOLED desk instrument on the Waveshare
+ESP32-S3-Touch-AMOLED-1.75, driven by a rotary knob. Clock, flight tracker, weather,
+satellites, radio and more, all dressed by themes on the SD card.
 
-> **Adding or extending a screen? Read `docs/adding-a-screen.md` first.**
-> A screen is a firmware feature plus a design surface in Orb Studio, and it is only
-> finished when both halves agree. That file is the checklist of the standard parts every
-> screen has — background, glass, per-slot typefaces, the full set of text controls,
-> margins, version keys, capability level — written after the Headlines screen shipped
-> without five of them and had to be repaired one complaint at a time.
+This is TechTobi's fork (`Techtobi83/orb-os`) of Zion Brock's Orb firmware
+(`Ziplock78/orb-firmware`), branched at 2.16.36. That in turn came from Quique Tortosa's
+Capsule Radar. Many comments and scripts were written for Zion's setup; see
+[Upstream leftovers](#upstream-leftovers) before trusting a path or a workflow.
 
-## The launch plan lives outside this repo
+## Commands
 
-Read both of these before starting work. They are the scope, and neither is in this
-repository:
+`pio` lives at `~/.platformio/penv/bin/pio` if it is not on the PATH.
 
-- `~/Developer/agentic-os/data/documents/plans/orb-launch-one-cut-list.md`
-  What must be true to ship launch one. Finite and numbered `CUT-nn`. If a job does not
-  serve an item on that list, it is not launch work, and saying so is more useful than
-  doing it.
-- `~/Developer/agentic-os/data/documents/plans/orb-ux-requirements.md`
-  The destination, numbered `UX-nnn`. The cut list cites these ids.
+```bash
+pio run -e esp32-s3-amoled-175                  # build the firmware
+pio run -e esp32-s3-amoled-175 -t upload        # build + flash over USB-C
+pio run -e esp32-s3-amoled-175-ota -t upload    # flash over WiFi (theorb.local)
+pio device monitor -b 115200                    # serial log; also takes ?orb commands
 
-When work closes or changes a cut list item, name it by number.
-
-## How work is done here
-
-Six rules. They exist because each one was learned by nearly getting it wrong.
-
-1. **Firmware runs on a real Orb before it reaches Studio.** `publish-firmware.sh` stages a
-   binary; `wrangler deploy` is what hands it to strangers. Never run the deploy on a build
-   that has not booted on hardware, however clean the audit is.
-2. **One cut list item, one commit.** Never start a second item on top of the first one's
-   uncommitted work. Two items in one pile cannot be undone separately.
-3. **Personal permissions go in `.claude/settings.local.json`.** Never `settings.json`, which
-   is not gitignored and would ship to anyone who clones this repo.
-4. **Name the `CUT-nn` a change serves.** If it serves none, say so before doing it rather
-   than after.
-5. **A regression found in your own recent commit outranks the task in hand.** Say it plainly
-   and early, the way the GPS re-centre guard was caught.
-
-6. **When something must never happen, make the shared path enforce it.** A warning beside
-   one call site protects one call site. Three faults this week were a lesson written where it
-   last happened: the enum comment that said not to renumber and lost, the WiFi
-   credential write whose 2026-08-15 note sat beside the old caller while Settings walked into
-   the same function from the other side, and a manifest import that looked free to the second
-   person exactly as it had to the first. A comment cannot fail. A guard can.
-
-## What we're building
-A live ADS-B aircraft radar for the **Waveshare ESP32-S3-Touch-AMOLED-1.75** (round 466×466 AMOLED, capacitive touch). It's an evolution of the classic 240×240 GC9A01 "plane radar": same idea (pull nearby aircraft from an online ADS-B feed over WiFi, plot them on a radar scope centered on the user), but redesigned for a full-color high-res round AMOLED with touch, IMU, RTC and a speaker.
-
-There is NO fixed visual target any more, and this is the single biggest way this project
-has diverged from the one it forked. `assets/plane_radar_2.0_mockup.html` is upstream's
-mockup of a phosphor-green radar scope and it is kept only as history: it describes one of
-several stock skins, not the look of this firmware.
-
-The look is the THEME's, and the theme is a folder on the SD card designed in Orb Studio.
-Backgrounds, glass, typefaces, colours, opacity, glow, layer order and layout all belong to
-the design rather than to the code. When something on screen looks wrong, the first question
-is whether the firmware drew it wrong or the theme asked for it, and the second is whether
-Orb Studio's preview agreed with either.
-
-## Hardware (summary — full detail in docs/HARDWARE.md)
-- MCU: ESP32-S3R8, 8 MB PSRAM, 16 MB flash, dual-core 240 MHz, WiFi + BLE5.
-- Display: CO5300 AMOLED, 466×466, QSPI. Brightness via panel command (no PWM backlight pin).
-- Touch: CST9217, I2C.
-- IMU: QMI8658 (I2C). RTC: PCF85063 (I2C). PMIC: AXP2101 (I2C 0x34). Audio: ES8311 codec + speaker, dual mic.
-- **Verified pins**: LCD_CS=12, LCD_RST=39, TP_INT=11, TP_RST=40, touch mirror_x/y = true.
-- **Pins still to confirm from the official demo**: QSPI SCLK + D0..D3, and the shared I2C SDA/SCL. Do NOT guess these — copy them from the Waveshare Arduino factory demo (see below). They are left as `-1` placeholders in `src/config.h`.
-
-## Stack decision
-**PlatformIO + Arduino framework.** Libraries:
-- `moononournation/GFX Library for Arduino` (Arduino_GFX) — CO5300 QSPI panel driver + framebuffer.
-- `lvgl/lvgl` (v8.x or v9.x) — UI screens, touch input, widgets.
-- `bblanchon/ArduinoJson` (v7) — parse the ADS-B feed.
-- WiFi / WiFiClientSecure / HTTPClient (built-in).
-
-ESP-IDF is a valid alternative (Waveshare ships IDF demos too) but Arduino is the faster path here and has the most community examples for this board. If we switch, only the driver/UI glue changes; `geo.*`, `adsb_client.*` logic and the data model port directly.
-
-### Official Waveshare Arduino demos to crib from (do this first)
-The board's wiki ships these examples — clone them and lift the exact init code:
-- `01_HelloWorld` → CO5300 + Arduino_GFX databus pins (THIS gives us the missing QSPI/I2C pins).
-- `03_LVGL_PCF85063_simpleTime` → RTC + LVGL wiring.
-- `04_LVGL_QMI8658_ui` → IMU read.
-- `05_LVGL_AXP2101_ADC_Data` → battery/PMIC.
-- `06_LVGL_Widgets` → LVGL config reference (`lv_conf.h`).
-- `08_ES8311` → audio codec init (for the alert "ping").
-Wiki: https://www.waveshare.com/wiki/ESP32-S3-Touch-AMOLED-1.75
-
-## Data source (full detail in docs/DATA_SOURCE.md)
-**airplanes.live** free REST API. Query by position + radius:
-`GET https://api.airplanes.live/v2/point/{lat}/{lon}/{radius_nm}`
-Returns JSON with an aircraft array (key `ac`, readsb format). Fields we use: `hex`, `flight`, `lat`, `lon`, `alt_baro`, `track`/`true_heading`, `gs`, `baro_rate`, `squawk`, `seen_pos`.
-- **Educational / non-commercial use only** — that's exactly this project. Be polite: ~1 request / 1–2 s, set a descriptive User-Agent.
-- Fallback: **adsb.lol** (`https://api.adsb.lol/v2/point/...`, same format).
-- Avoid OpenSky for now (OAuth2 + tighter limits, awkward on-device).
-
-## Architecture (full detail in docs/ARCHITECTURE.md)
-- **Core 0 task** (`adsb_task`): WiFi keepalive, fetch + parse the feed every `POLL_INTERVAL_MS`, write into a shared `std::vector<Aircraft>` guarded by a FreeRTOS mutex.
-- **Core 1 / Arduino loop**: LVGL tick + render. Reads the aircraft list under the mutex, projects lat/lon → screen (see `geo.*`), draws the scope, sweep, trails, glyphs, labels and the active detail card.
-- 8 MB PSRAM easily holds a full RGB565 framebuffer (466×466×2 ≈ 434 KB) and double-buffer; allocate LVGL draw buffers in PSRAM.
-- Settings (WiFi creds, home lat/lon, range, units, theme) in NVS (`Preferences`). First-boot **captive portal** (WiFiManager) to enter them. **OTA** via ArduinoOTA.
-
-## Repo layout
-```
-plane-radar-2.0/
-├─ CLAUDE.md              ← you are here
-├─ README.md
-├─ platformio.ini
-├─ src/
-│  ├─ config.h           ← user/build config + pin map (EDIT pins from demo)
-│  ├─ geo.h              ← haversine / bearing / project-to-screen (complete)
-│  ├─ aircraft.h         ← Aircraft data model
-│  ├─ adsb_client.h/.cpp ← fetch + parse airplanes.live (working draft, untested on HW)
-│  ├─ radar_view.h       ← scope rendering API (to implement)
-│  └─ main.cpp           ← task setup + glue (skeleton with TODOs)
-├─ docs/
-│  ├─ adding-a-screen.md  ← READ BEFORE BUILDING A SCREEN: the standard parts checklist
-│  ├─ HARDWARE.md
-│  ├─ DATA_SOURCE.md
-│  ├─ ARCHITECTURE.md
-│  └─ SETUP.md
-└─ assets/
-   └─ plane_radar_2.0_mockup.html   ← upstream's mockup, kept as history, not a target
+pio run -e native -t exec                       # desktop simulator (needs SDL2 dev files + libcurl)
+scripts/sim_dev.sh                              # simulator that rebuilds on every change
 ```
 
-## Build / flash
+There is no linter, and one host test, for the knob's rock gesture. What there is:
 
-**A firmware change is not finished when it compiles.** `pio run` puts a binary in
-`.pio/build/`, where nothing can reach it. Zion flashes from Orb Studio, and Studio decides
-whether to offer an update by comparing version STRINGS. So a changed binary under an
-unchanged `FW_VERSION` is invisible: his Orb says 1.63.1, the bundle says 1.63.1, Studio says
-"firmware is up to date", and there is no button to press. This has now wasted his time
-several times, and each time it looked like the flasher was broken when nothing was broken.
-
-Three steps, every time, or the work does not exist:
-
-```
-# 1. bump FW_VERSION in src/config.h            <- the step that keeps getting skipped
-# 2. build + copy into Studio's bundle + write the manifest
-bash tools/publish-firmware.sh
-# 3. rebuild and deploy Studio, or it keeps serving the old bundle
-cd ~/Developer/hf-sites/buildtheorb/app && npx vite build && npx wrangler deploy --name buildtheorb
+```bash
+g++ -std=c++17 -include math.h -Itests/knob_stubs -Isrc tests/jig_test.cpp src/input_router.cpp -o /tmp/jig_test && /tmp/jig_test
+                                                   # add -DJIG_SIM_TEST -pthread to test sim_knob.cpp instead
+SIM_SELFTEST=1 .pio/build/native/program           # drives knob -> menu -> settings through the real input router
+.pio/build/native/program --themeshot <prefix>     # headless captures of what the device renders
 ```
 
-`publish-firmware.sh` now refuses step 2 if the binary moved and `FW_VERSION` did not, and
-tells you after step 2 if step 3 is still outstanding. Neither guard fires if nobody runs the
-script, which is why this is written here as well.
+Other capture modes (`--settingsshot`, `--wxshot`, `--wifishot`, `--knobshot`, ...) are
+listed with their reasons at the top of `main()` in `src/sim_main.cpp`. The simulator reads
+themes from `sim/sdcard/themes/` (gitignored, so copy them in from `themes/`).
 
-Local build and flash, for working on the device directly:
-```
-pio run                        # build
-pio run -t upload              # flash over USB-C
-pio device monitor -b 115200   # serial
-```
-First make the Waveshare `01_HelloWorld` equivalent light up, then bring this scaffold's pins in line and build upward through the milestones.
+The simulator runs the same UI source, so layout and interaction are real. It says nothing
+about frame time, PSRAM, SD latency, WiFi or panel colour: those need an Orb.
 
-## Roadmap (suggested milestones)
-- **M0 — Bring-up**: get the official HelloWorld/LVGL widgets demo running; copy verified databus + I2C pins into `config.h`. Backlight + touch + a "hello" screen.
-- **M1 — Static scope**: draw rings, crosshair, N/E/S/W, center dot, animated sweep. Match the mockup palette on true-black AMOLED.
-- **M2 — Live data**: WiFi + captive portal; `adsb_client` fetch/parse; project aircraft to screen; glyphs rotated by `track`; altitude color map; fading trails.
-- **M3 — Touch & detail**: hit-test nearest glyph on tap → detail card (callsign, type, alt, gs, vs, dist, bearing, squawk). Swipeable views: radar / list / stats.
-- **M4 — Polish**: range zoom; north-up vs track-up; emergency/military/type alerts + speaker ping; idle auto-dim; IMU face-down sleep / shake-to-refresh; OTA; persist settings.
+`native` has its own explicit `build_src_filter` in `platformio.ini`. A new portable `.cpp`
+must be added there or the simulator will not link; the device build picks up everything.
 
-## Conventions & guardrails
-- C++17. Keep the render path non-blocking — no network or `delay()` in the LVGL loop; all I/O lives in `adsb_task`.
-- Touch the shared aircraft vector only under `xSemaphoreTake(g_ac_mutex, ...)`.
-- All tunables live in `config.h`. No magic numbers in render code.
-- HTTPS: for a hobby device `WiFiClientSecure::setInsecure()` is acceptable; a pinned root cert is the "proper" option — note the choice in code.
-- **Never invent the unknown GPIO pins.** They come from the official demo. Placeholders are `-1` and the build should assert/log if they're still `-1`.
-- API is non-commercial; keep request cadence gentle and User-Agent honest.
+## Architecture
+
+**Two cores.** The Arduino `loop()` on core 1 is the UI thread: LVGL 8, every screen's
+drawing, the web server and the USB command handler. `adsb_task` on core 0 does the
+networking: WiFi, aircraft, weather and the rest. The aircraft list is shared under
+`g_ac_mutex`. Some apps add workers on core 0 (audio, livecam, satellites, MP3 decoding).
+
+- Never block the UI thread: no network and no `delay()`.
+- Read the SD card from the UI thread. The one exception is chime streaming on the audio
+  task, under `theme_sd::lock()`; that lock does not cover every other reader.
+- Only the UI thread touches LVGL objects.
+- Free a buffer from the task that writes it.
+
+**Memory decides most designs.** Read `docs/memory.md` before allocating anything large.
+Internal RAM (~320 KB) is the scarce pool, not PSRAM. Ask for `MALLOC_CAP_SPIRAM`
+explicitly. Screens take memory in `onEnter` and release it in `onExit`.
+
+**Input takes one path.** `input_router` alone decides what a turn, push, swipe or tap means,
+for both device and simulator. It drives `app_shell`, which holds the list of apps and the
+menu. Do not handle the knob anywhere else.
+
+**Apps** are LVGL screens registered with `app_shell::add()`. `app_shell::Slot` must match
+the registration order in both `main.cpp` and `sim_main.cpp`; `verifySlots()` checks it at
+boot because it has drifted twice. `*_ENABLED` switches in `config.h` decide which apps a
+build carries. News, Ticker and Surveillance are compiled out on purpose, not dead code.
+
+**Themes** own the look: backgrounds, glass, fonts, colours and layout. Each is a folder of
+`*_style.json`, PNGs and fonts, parsed into the model in `theme_style.*`. When something
+looks wrong, first ask whether the firmware drew it wrong or the theme asked for it.
+
+- Art is baked into the `themeart` flash partition and drawn memory-mapped (`theme_art*`);
+  the SD/PNG path is the fallback.
+- Filename suffixes: `_n` is the night version, `_de` the German one.
+- `THEME_CAPS` in `theme_style.h` is the capability level. A shipped theme parameter is
+  never removed.
+- The public themes are in `themes/`, drawn by the `tools/theme_*` scripts.
+
+**Settings** live in NVS under the namespace `capsuleradar`. Never rename it: every existing
+Orb would look factory reset. They are edited on the Orb (`settings_view`) and on the web
+interface at `http://theorb.local` (served from `main.cpp`).
+
+**USB protocol**: `orb_link.*` answers `?orb ...` lines on the serial port with tagged JSON.
+The install page uses it, and it is handy for debugging (`?orb hello`, `?orb mem`).
+
+**Text** on screen is English and German: use `tr("English", "Deutsch")` from `lang.h`.
+
+## Adding or changing a screen
+
+Read `docs/adding-a-screen.md` first. It is the checklist of standard parts (background,
+glass, per-slot typefaces, text controls, margins, version keys, capability level).
+
+## Releasing
+
+1. Bump `FW_VERSION` in `src/config.h`. A changed binary under an old version is invisible
+   to anything that compares versions.
+2. Build with `src/secrets.h` moved aside. It is gitignored and may hold a private camera URL
+   that would otherwise be compiled into a public binary.
+3. Run the build on a real Orb before publishing it.
+4. Publish a GitHub release tagged `vX.Y.Z`, with the binaries and the `.orb` themes from
+   `tools/make-orb-bundles.py`. Orbs check this repository's latest release once a day.
+5. Update the install page with `tools/publish-pages.py`. It pushes to `gh-pages` from a
+   worktree expected at `../orb-os-pages`, and needs the `-full-dio.bin` image: a QIO
+   bootloader header boot-loops some boards.
+
+Pushing a `v*` tag also starts `.github/workflows/release.yml`.
+
+Commit subjects for a versioned change read `2.47.0: what it does for the owner`. User-facing
+changes update README.md too.
+
+## Working rules
+
+1. **Firmware runs on a real Orb before it is published**, however clean the build is.
+2. **One item, one commit.** Two items in one pile cannot be undone separately.
+3. **Personal permissions go in `.claude/settings.local.json`**, never `settings.json`, which
+   is not gitignored.
+4. **A regression found in your own recent commit outranks the task in hand.** Say so early.
+5. **When something must never happen, make the shared path enforce it.** A comment beside
+   one call site protects one call site. A comment cannot fail; a guard can.
+
+## Guardrails
+
+- Tunables and pins live in `src/config.h`. The pins are verified; never guess a new one.
+- Be gentle with the free APIs and keep the User-Agent honest. The intervals and daily caps in
+  `config.h` are deliberate; MeshCore's hard request limit follows a real block.
+- The aircraft feed is polled only while the tracker is on screen, apart from the slow
+  special-alert check, because constant TLS fragments internal RAM.
+- Nothing about the owner's camera, network or private themes belongs in git.
+
+## Upstream leftovers
+
+These belong to Zion's workflow and do not work for this fork as they stand:
+
+- `tools/publish-firmware.sh`, `ship.sh`, `release-firmware.sh`, `orb-deploy.sh` and
+  `audit.py` expect an Orb Studio checkout, Zion's paths or his repository.
+- `CUT-nn`, `UX-nnn` and `TC-nnn` in comments cite Zion's planning documents, which are not
+  in this repository.
+- `RELEASE_NOTES.md` stops at 2.16.36. This fork's notes are on its GitHub releases.
+- `docs/ARCHITECTURE.md` is right about memory and baked art but behind on touch and the app
+  list. README.md is the current description of features.
