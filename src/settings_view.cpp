@@ -79,9 +79,10 @@ extern void host_wx_units_set(int mode);
 // that button's callback did.
 extern float host_get_range_km();
 extern void  host_set_range_km(float km);
-// The Livestream app's camera URL. Saved to NVS and handed to the running app at once.
-extern void host_livestream_url_get(char *out, size_t n);
-extern void host_livestream_url_set(const char *url);
+// The Livestream app's cameras, 0..LIVECAM_MAX-1. A null name keeps the one there is. Saved to NVS and handed to the running app at once.
+extern void host_livestream_url_get(int i, char *out, size_t n);
+extern void host_livestream_name_get(int i, char *out, size_t n);
+extern void host_livestream_set(int i, const char *name, const char *url);
 extern bool host_livestream_shown();
 extern void host_livestream_set_shown(bool on);
 // Settings > Satellites > Show app (main.cpp; NVS "satShow").
@@ -136,8 +137,9 @@ namespace {
     // Settings > Language: each language named in itself, so whoever cannot read the current
     // one can still find their own.
     enum { LNG_EN = 0, LNG_DE, LNG_BACK, LNG_COUNT };
-    // Settings > Livestream: the URL and Back. Whether the app is on is Settings > Apps.
-    enum { STR_URL = 0, STR_BACK, STR_COUNT };
+    // Settings > Livestream: one row per camera (push edits its URL) and Back. Names are typed in
+    // the browser. Whether the app is on is Settings > Apps.
+    enum { STR_BACK = LIVECAM_MAX, STR_COUNT };
     // Settings > Apps: one row per app this build carries and the theme shows, then Back.
     constexpr int APPS_ROWS_MAX = app_shell::APP_COUNT + 1;
     enum { MSH_BACK = 0, MSH_COUNT };                // Settings > MeshCore: where the node is set
@@ -941,7 +943,15 @@ namespace {
     }
 
     void refresh_stream_menu() {
-        lv_label_set_text(s_strItems[STR_URL], tr("Stream URL", "Stream-URL"));
+        for (int i = 0; i < LIVECAM_MAX; ++i) {
+            char nm[33], u[LIVECAM_URL_MAX], row[64];
+            host_livestream_name_get(i, nm, sizeof(nm));
+            host_livestream_url_get(i, u, sizeof(u));
+            if (!u[0])      snprintf(row, sizeof(row), tr("Stream %d: empty", "Stream %d: leer"), i + 1);
+            else if (nm[0]) snprintf(row, sizeof(row), "%d: %s", i + 1, nm);
+            else            snprintf(row, sizeof(row), "Stream %d", i + 1);
+            lv_label_set_text(s_strItems[i], row);
+        }
         lv_label_set_text(s_strItems[STR_BACK], tr("Back", "Zurück"));
         wheel_layout(s_strItems, STR_COUNT, s_strSel, s_strHl);
     }
@@ -1395,7 +1405,7 @@ namespace {
     }
 
     void refresh_stream_url() {
-        lv_label_set_text(s_wifiPassTitle, tr("Livestream URL", "Livestream-URL"));
+        lv_label_set_text_fmt(s_wifiPassTitle, tr("Stream %d URL", "Stream %d: URL"), s_strSel + 1);
         lv_label_set_text(s_wifiPassHint, tr("push adds the key, DEL removes the last\nOK saves, Back keeps the old URL", "drücken fügt hinzu, DEL löscht\nOK speichert, Zurück behält die alte URL"));
         // A URL is long and every character of it matters, so it wraps rather than being
         // cut with dots, and only its tail is shown once it outgrows three lines: typing
@@ -1901,19 +1911,19 @@ void settingsview::onPress() {
             refresh_stream_url();
         } else if (s_wkbIdx == WK_DEL) {                               // backspace; on empty, leave
             if (L > 0) { s_url[L - 1] = 0; refresh_stream_url(); }
-            else       { s_strSel = STR_URL; show_page(MODE_STREAM); }
+            else       { show_page(MODE_STREAM); }
         } else if (s_wkbIdx == WK_BACK) {                              // leave, nothing saved
-            s_strSel = STR_URL; show_page(MODE_STREAM);
+            show_page(MODE_STREAM);
         } else {                                                       // OK: save and use it now
             // "http://" alone is only the starting text, so saving it means "no URL".
-            host_livestream_url_set(strcmp(s_url, "http://") ? s_url : "");
-            s_strSel = STR_URL; show_page(MODE_STREAM);
+            host_livestream_set(s_strSel, nullptr, strcmp(s_url, "http://") ? s_url : "");
+            show_page(MODE_STREAM);
         }
     } else if (s_mode == MODE_WIFI_STATUS) {
         if (!s_wifiConnecting) show_page(MODE_WIFI_LIST);   // ignore while actively connecting
     } else if (s_mode == MODE_STREAM) {
-        if (s_strSel == STR_URL) {
-            host_livestream_url_get(s_url, sizeof(s_url));
+        if (s_strSel < LIVECAM_MAX) {
+            host_livestream_url_get(s_strSel, s_url, sizeof(s_url));
             if (!s_url[0]) strcpy(s_url, "http://");
             s_wkbIdx = 0;
             show_page(MODE_STREAM_URL);
@@ -2598,7 +2608,7 @@ void settingsview::init() {
     lv_obj_set_style_text_font(rangehint, &font_de_14, 0);
     lv_obj_align(rangehint, LV_ALIGN_CENTER, 0, 122);
 
-    // --- Livestream page (Stream URL / Show app / Back) ---
+    // --- Livestream page (one row per camera / Back) ---
     s_strPage = lv_obj_create(s_screen);
     lv_obj_remove_style_all(s_strPage);
     lv_obj_set_size(s_strPage, SCREEN_W, SCREEN_H); lv_obj_center(s_strPage);

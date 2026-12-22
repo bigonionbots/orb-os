@@ -4,7 +4,7 @@
 // (multipart/x-mixed-replace, which is what go2rtc's /api/stream.mjpeg serves) or a single
 // JPEG (a snapshot URL, fetched again and again). The owner sets it on the device, in
 // Settings > Livestream or at http://theorb.local/livestream; main.cpp keeps it in NVS and
-// hands it over through init() and setUrl(). Nothing about a camera is compiled in.
+// hands it over through setStream(). Nothing about a camera is compiled in.
 //
 // Two threads, one job each:
 //   - stream_task (core 0) owns the socket. It is created at boot and sleeps until onEnter
@@ -71,6 +71,9 @@ namespace {
     lv_obj_t   *s_canvas = nullptr;   // exists only between onEnter and onExit
     lv_color_t *s_pix    = nullptr;   // its buffer, same lifetime
     lv_obj_t   *s_msg    = nullptr;   // "CONNECTING" / "NO SIGNAL", over the last frame
+    lv_obj_t   *s_name   = nullptr;   // which camera this is, for a moment after it is chosen
+    uint32_t    s_nameAt = 0;
+    bool        s_blank  = false;     // the picture in the canvas is another camera's: clear it
 
     // Shared between the task and the LVGL side. Indexes and pointers only change under s_mux.
     portMUX_TYPE   s_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -192,6 +195,10 @@ namespace {
 
     void publish(int w, uint32_t len) {
         portENTER_CRITICAL(&s_mux);
+        if (s_urlChanged) {           // the camera changed while this frame was arriving: not its picture
+            portEXIT_CRITICAL(&s_mux);
+            return;
+        }
         s_jpgLen[w] = len;
         s_ready = w;
         portEXIT_CRITICAL(&s_mux);
@@ -551,6 +558,21 @@ namespace {
         State st = us != URL_OK ? ST_ERROR : (recent ? ST_LIVE : s_state);
         if (st == ST_LIVE && !recent) st = ST_CONNECTING;
         const int err = s_lastErr;
+        if (s_blank) {
+            s_blank = false;
+            if (s_canvas) {
+                lv_canvas_fill_bg(s_canvas, lv_color_black(), LV_OPA_COVER);
+                if (s_frame) frame_apply();
+                else         lv_obj_add_flag(s_canvas, LV_OBJ_FLAG_HIDDEN);
+            }
+        }
+        // The camera's name: while there is no picture it says which one is not coming.
+        const bool named = us != URL_NONE && lv_label_get_text(s_name)[0] &&
+                           (st != ST_LIVE || millis() - s_nameAt < LIVECAM_LABEL_MS);
+        if (named == lv_obj_has_flag(s_name, LV_OBJ_FLAG_HIDDEN)) {
+            if (named) lv_obj_clear_flag(s_name, LV_OBJ_FLAG_HIDDEN);
+            else       lv_obj_add_flag(s_name, LV_OBJ_FLAG_HIDDEN);
+        }
         if (st != s_shown || us != s_shownUrl || (st == ST_ERROR && err != s_shownErr)) {
             if (st == ST_LIVE) lv_obj_add_flag(s_msg, LV_OBJ_FLAG_HIDDEN);
             else               show_state(st, err, us);
@@ -575,25 +597,24 @@ namespace {
 
 } // namespace
 
-void livecamview::setUrl(const char *url) {
+void livecamview::setStream(const char *url, const char *label) {
     if (!url) url = "";
     portENTER_CRITICAL(&s_mux);
     strncpy(s_urlNext, url, sizeof(s_urlNext) - 1);
     s_urlNext[sizeof(s_urlNext) - 1] = 0;
     s_urlChanged = true;
+    s_ready = -1;        // a frame waiting to be drawn is the old camera's
     portEXIT_CRITICAL(&s_mux);
     s_urlState = classify(url);
     s_lastFrameMs = 0;   // the picture on screen belongs to the old URL
+    s_lastErr = 0;       // and so does the error
+    s_state = ST_CONNECTING;
+    s_blank = true;
+    if (s_name) lv_label_set_text(s_name, label ? label : "");
+    s_nameAt = millis();
 }
 
-void livecamview::init(const char *url) {
-    // Before the task exists, so it is applied directly rather than parked.
-    if (!url) url = "";
-    s_urlState = classify(url);
-    if (s_urlState != URL_OK || !parse_url(url, s_host, s_port, s_path)) s_host[0] = 0;
-    Serial.printf("[livecam] URL %s\n", s_urlState == URL_OK   ? url
-                                      : s_urlState == URL_NONE ? "(none set)" : "(not http://)");
-
+void livecamview::init() {
     s_screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(s_screen, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(s_screen, LV_OPA_COVER, 0);
@@ -610,6 +631,22 @@ void livecamview::init(const char *url) {
     lv_obj_set_style_pad_ver(s_msg, 6, 0);
     lv_obj_center(s_msg);
     lv_obj_add_flag(s_msg, LV_OBJ_FLAG_HIDDEN);
+
+    s_name = lv_label_create(s_screen);
+    lv_label_set_text(s_name, "");
+    lv_label_set_long_mode(s_name, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(s_name, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(s_name, lv_color_white(), 0);
+    lv_obj_set_style_text_font(s_name, &font_de_18, 0);
+    lv_obj_set_style_bg_color(s_name, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_name, 160, 0);
+    lv_obj_set_style_radius(s_name, 8, 0);
+    lv_obj_set_style_pad_hor(s_name, 10, 0);
+    lv_obj_set_style_pad_ver(s_name, 5, 0);
+    lv_obj_set_style_max_width(s_name, 260, 0);
+    lv_obj_set_style_max_height(s_name, 34, 0);   // one line: a long name ends in dots
+    lv_obj_align(s_name, LV_ALIGN_CENTER, 0, 130);
+    lv_obj_add_flag(s_name, LV_OBJ_FLAG_HIDDEN);
 
     lv_timer_create(tick_cb, LIVECAM_TICK_MS, nullptr);
 
@@ -642,6 +679,8 @@ void livecamview::onEnter() {
     s_lastErr = 0;
     s_lastFrameMs = 0;
     s_state = ST_CONNECTING;
+    s_blank = false;              // the canvas is new
+    s_nameAt = millis();
     s_active = true;
     // The task is woken even without a usable URL: one can arrive from the web page while
     // this screen is open, and the task is what picks it up.
@@ -660,6 +699,7 @@ void livecamview::onExit() {
     s_frame = nullptr;
     plate_sprite::release(s_frameArt);
     lv_obj_add_flag(s_msg, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_name, LV_OBJ_FLAG_HIDDEN);
 }
 
 #endif // LIVECAM_ENABLED

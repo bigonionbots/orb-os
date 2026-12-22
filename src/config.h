@@ -172,6 +172,9 @@
 #define RADIO_DEFAULT_NAME    "WDR 2"
 #define RADIO_DEFAULT_URL     "https://wdr-wdr2-suedwestfalen.icecastssl.wdr.de/wdr/wdr2/suedwestfalen/mp3/128/stream.mp3"
 #define LIVECAM_NAME        "Livestream" // the knob menu's label for it
+#define LIVECAM_MAX         5            // cameras kept, each a name and a URL
+#define LIVECAM_TURN_MS     300          // knob still for this long = that camera; longer than a rock's reversal
+#define LIVECAM_LABEL_MS    3000         // the camera's name stays over a live picture this long
 #define LIVECAM_URL_MAX     160          // longest URL kept, terminator included
 #define LIVECAM_JPEG_MAX    (128 * 1024) // largest frame accepted; 640x360 at -q:v 28 is ~20-40 KB
 #define LIVECAM_CONNECT_MS  3000         // TCP connect timeout

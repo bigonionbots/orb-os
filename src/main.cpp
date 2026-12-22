@@ -1186,13 +1186,22 @@ static void onRangeChange(float km) {
 float host_get_range_km() { return g_settings.rangeKm; }
 void  host_set_range_km(float km) { onRangeChange(km); }
 
-// The Livestream app's camera URL. Two front doors set it, Settings > Livestream on the
-// knob and the /livestream web page, and both come through host_livestream_url_set, so
-// the trimming, the length limit, the NVS write and the hand-over to the running app are
-// the same whichever one was used.
-static char g_livestreamUrl[LIVECAM_URL_MAX] = "";
+// The Livestream app's cameras, up to LIVECAM_MAX, each a name and a URL. Two front doors set
+// them, Settings > Livestream on the knob (the URL) and the /livestream web page (both), and
+// both come through host_livestream_set, so the trimming, the length limit, the NVS write and
+// the hand-over to the running app are the same whichever one was used. In PSRAM: a kilobyte
+// of internal RAM is more than this board has to give away.
+struct LsCam { char name[33]; char url[LIVECAM_URL_MAX]; };
+static LsCam *g_ls = nullptr;
+static int    g_lsSel = 0;           // the camera on screen; one with a URL if there is any
+static bool   g_lsSelDirty = false;  // chosen with the knob, saved when the app is left
 
-void host_livestream_url_get(char *out, size_t n) { snprintf(out, n, "%s", g_livestreamUrl); }
+void host_livestream_url_get(int i, char *out, size_t n) {
+    snprintf(out, n, "%s", (g_ls && i >= 0 && i < LIVECAM_MAX) ? g_ls[i].url : "");
+}
+void host_livestream_name_get(int i, char *out, size_t n) {
+    snprintf(out, n, "%s", (g_ls && i >= 0 && i < LIVECAM_MAX) ? g_ls[i].name : "");
+}
 
 // MeshCore and Livestream are OFF out of the box (owner, 2026-12-06). Each needs something
 // only its owner has, a repeater's key or a camera's URL, and without it it is an empty page
@@ -1257,31 +1266,137 @@ void host_mesh_id_set(const char *in) {
     diag::log("meshcore node %s", g_meshId[0] ? "set" : "cleared");
 }
 
-void host_livestream_url_set(const char *url) {
-    if (!url) url = "";
-    while (*url == ' ' || *url == '\t') ++url;                  // a pasted URL often
-    size_t n = strnlen(url, sizeof(g_livestreamUrl) - 1);       // carries a space
-    while (n && (url[n - 1] == ' ' || url[n - 1] == '\t' || url[n - 1] == '\r' || url[n - 1] == '\n')) --n;
-    memcpy(g_livestreamUrl, url, n);
-    g_livestreamUrl[n] = 0;
-    Preferences p;
-    p.begin("capsuleradar", false);
-    p.putString("lsUrl", g_livestreamUrl);
-    p.end();
-#if LIVECAM_ENABLED
-    livecamview::setUrl(g_livestreamUrl);
-#endif
-    diag::log("livestream url set (%u chars)", (unsigned)n);
+// Slot 0 keeps the key the single camera had before 2.47.2, so a saved one is still there.
+static void ls_key(char *out, size_t n, const char *pre, int i) {
+    if (i) snprintf(out, n, "%s%d", pre, i); else snprintf(out, n, "%s", pre);
 }
 
-// Boot: the saved URL, or secrets.h's LIVECAM_URL (usually "") until one has been saved.
-static void load_livestream_url() {
+static int ls_count() {
+    int n = 0;
+    for (int i = 0; g_ls && i < LIVECAM_MAX; ++i) if (g_ls[i].url[0]) ++n;
+    return n;
+}
+
+// The next slot with a URL, counting `from` itself, or -1.
+static int ls_next(int from, int dir) {
+    for (int k = 0; g_ls && k < LIVECAM_MAX; ++k) {
+        const int i = ((from + dir * k) % LIVECAM_MAX + LIVECAM_MAX) % LIVECAM_MAX;
+        if (g_ls[i].url[0]) return i;
+    }
+    return -1;
+}
+
+// Hand the chosen camera to the app, labelled "Garden  2/3" (no count when it is the only one).
+static void ls_show() {
+#if LIVECAM_ENABLED
+    if (!g_ls) return;
+    const int n = ls_count();
+    int pos = 0;
+    for (int i = 0; i <= g_lsSel; ++i) if (g_ls[i].url[0]) ++pos;
+    char nm[40], label[60];
+    if (g_ls[g_lsSel].name[0]) snprintf(nm, sizeof(nm), "%s", g_ls[g_lsSel].name);
+    else                       snprintf(nm, sizeof(nm), "Stream %d", g_lsSel + 1);
+    if (n > 1) snprintf(label, sizeof(label), "%s  %d/%d", nm, pos, n);
+    else       snprintf(label, sizeof(label), "%s", g_ls[g_lsSel].name);
+    livecamview::setStream(g_ls[g_lsSel].url, label);
+#endif
+}
+
+// Copy without the spaces and line ends a pasted text often carries.
+static void copy_trimmed(char *out, size_t cap, const char *in) {
+    while (*in == ' ' || *in == '\t') ++in;
+    size_t n = strnlen(in, cap - 1);
+    while (n && (in[n - 1] == ' ' || in[n - 1] == '\t' || in[n - 1] == '\r' || in[n - 1] == '\n')) --n;
+    memcpy(out, in, n);
+    out[n] = 0;
+}
+
+// name == nullptr keeps the name there is (the knob page only edits the URL).
+void host_livestream_set(int i, const char *name, const char *url) {
+    if (!g_ls || i < 0 || i >= LIVECAM_MAX) return;
+    LsCam now = g_ls[i];
+    copy_trimmed(now.url, sizeof(now.url), url ? url : "");
+    if (name) copy_trimmed(now.name, sizeof(now.name), name);
+    const bool urlNew = strcmp(now.url, g_ls[i].url) != 0, nameNew = strcmp(now.name, g_ls[i].name) != 0;
+    // The web page saves every row at once: an untouched one must not restart a running stream.
+    // An empty URL is written even when nothing changed, so clearing secrets.h's camera sticks.
+    if (!urlNew && !nameNew && now.url[0]) return;
+    char k[12];
+    Preferences p;
+    p.begin("capsuleradar", false);
+    ls_key(k, sizeof(k), "lsUrl", i);
+    if (urlNew || (i == 0 && !p.isKey(k))) p.putString(k, now.url);
+    ls_key(k, sizeof(k), "lsName", i);
+    if (nameNew) p.putString(k, now.name);
+    p.end();
+    if (!urlNew && !nameNew) return;
+    g_ls[i] = now;
+    const int sel = ls_next(g_lsSel, +1);      // stays put unless its URL was just cleared
+    const int was = g_lsSel;
+    g_lsSel = sel < 0 ? 0 : sel;
+    if (g_lsSel != was) g_lsSelDirty = true;
+    if (i == g_lsSel || i == was) ls_show();
+    diag::log("livestream %d set (%u chars)", i + 1, (unsigned)strlen(now.url));
+}
+
+// Boot: the saved cameras. The first is secrets.h's LIVECAM_URL (usually "") until one was saved.
+static void load_livestreams() {
+    g_ls = (LsCam *)heap_caps_calloc(LIVECAM_MAX, sizeof(LsCam), MALLOC_CAP_SPIRAM);
+    if (!g_ls) { diag::log("livestream PSRAM alloc failed"); return; }
     Preferences p;
     p.begin("capsuleradar", true);
-    if (p.isKey("lsUrl")) p.getString("lsUrl", g_livestreamUrl, sizeof(g_livestreamUrl));
-    else                  snprintf(g_livestreamUrl, sizeof(g_livestreamUrl), "%s", LIVECAM_URL);
+    for (int i = 0; i < LIVECAM_MAX; ++i) {
+        char k[12];
+        ls_key(k, sizeof(k), "lsUrl", i);
+        if (p.isKey(k))  p.getString(k, g_ls[i].url, sizeof(g_ls[i].url));
+        else if (i == 0) snprintf(g_ls[i].url, sizeof(g_ls[i].url), "%s", LIVECAM_URL);
+        ls_key(k, sizeof(k), "lsName", i);
+        if (p.isKey(k))  p.getString(k, g_ls[i].name, sizeof(g_ls[i].name));
+    }
+    g_lsSel = p.getInt("lsSel", 0);
     p.end();
+    if (g_lsSel < 0 || g_lsSel >= LIVECAM_MAX) g_lsSel = 0;
+    const int f = ls_next(g_lsSel, +1);
+    g_lsSel = f < 0 ? 0 : f;
+    Serial.printf("[livecam] %d camera(s) set\n", ls_count());
 }
+
+#if LIVECAM_ENABLED
+// Turning the knob in the app chooses the camera, once the knob has been still for
+// LIVECAM_TURN_MS. Not at once, for two reasons: the first half of a rock reaches the app as an
+// ordinary turn, and opening the menu must not also change the camera; and turning past three
+// cameras must not connect to each of them.
+static int      s_lsTurn   = 0;
+static uint32_t s_lsTurnAt = 0;
+
+static void livestream_turn(int delta) {
+    if (ls_count() < 2) return;
+    s_lsTurn += delta;
+    s_lsTurnAt = millis();
+}
+
+static void livestream_tick() {
+    if (!s_lsTurn) return;
+    // The menu opened (that was a rock) or the app was left: the turn was not for the camera.
+    if (app_shell::browsing() || app_shell::index() != app_shell::APP_LIVECAM) { s_lsTurn = 0; return; }
+    if (millis() - s_lsTurnAt < LIVECAM_TURN_MS) return;
+    const int dir = s_lsTurn > 0 ? 1 : -1;
+    const int was = g_lsSel;
+    for (int k = (s_lsTurn * dir) % ls_count(); k > 0; --k) g_lsSel = ls_next(g_lsSel + dir, dir);
+    s_lsTurn = 0;
+    if (g_lsSel == was) return;
+    g_lsSelDirty = true;
+    ls_show();
+}
+
+static void livestream_exit() {
+    livecamview::onExit();
+    s_lsTurn = 0;
+    if (!g_lsSelDirty) return;          // one flash write per visit, not one per camera
+    g_lsSelDirty = false;
+    Preferences p; p.begin("capsuleradar", false); p.putInt("lsSel", g_lsSel); p.end();
+}
+#endif
 
 // ---- Settings > Apps (2.45.0) --------------------------------------------------------------
 //
@@ -3475,8 +3590,8 @@ static void handleAlerts() {   // what triggers the alert sound (live)
     g_web.send(200, "text/plain", "ok");
 }
 
-// http://theorb.local/livestream: the Livestream camera URL from a phone or a laptop, which
-// beats spelling sixty characters with a knob. GET shows the form, a submit saves.
+// http://theorb.local/livestream: the Livestream app's cameras from a phone or a laptop, which
+// beats spelling sixty characters with a knob. GET shows the form, a submit saves every row.
 static void html_escape_into(String &out, const char *s) {
     for (; *s; ++s) {
         switch (*s) {
@@ -3490,10 +3605,21 @@ static void html_escape_into(String &out, const char *s) {
 }
 
 static void handleLivestream() {
-    const bool saved = g_web.hasArg("url");
-    if (saved) host_livestream_url_set(g_web.arg("url").c_str());
+    const bool saved = g_web.hasArg("u0");
+    bool bad = false;
+    if (saved) {
+        for (int i = 0; i < LIVECAM_MAX; ++i) {
+            char kn[4], ku[4];
+            snprintf(kn, sizeof(kn), "n%d", i);
+            snprintf(ku, sizeof(ku), "u%d", i);
+            String nm = g_web.arg(kn);
+            String u  = g_web.arg(ku); u.trim();
+            if (u.length() && !u.startsWith("http://")) bad = true;
+            host_livestream_set(i, nm.c_str(), u.c_str());
+        }
+    }
     String h;
-    h.reserve(1400);
+    h.reserve(6400);
     h += "<!doctype html><html><head><meta charset=utf-8>"
          "<meta name=viewport content='width=device-width,initial-scale=1'>"
          "<title>Livestream</title><style>" WEB_CSS "</style></head><body>";
@@ -3502,18 +3628,30 @@ static void handleLivestream() {
     app_switch_html(h, app_shell::APP_LIVECAM, "/livestream");
 #endif
     h += "<h2>Livestream</h2>";
-    if (saved) h += de ? "<p class=s>Gespeichert. Der Orb nutzt sie jetzt.</p>" : "<p class=s>Saved. The Orb uses it now.</p>";
-    h += "<form method=post action=/livestream><label>";
-    h += de ? "Kamera-Adresse" : "Camera URL";
-    h += "<input name=url value=\"";
-    html_escape_into(h, g_livestreamUrl);
-    h += "\" placeholder='http://192.168.1.10:1984/api/stream.mjpeg?src=camera'></label><button type=submit>";
+    if (saved && !bad) h += de ? "<p class=s>Gespeichert.</p>" : "<p class=s>Saved.</p>";
+    if (bad) h += de ? "<p class=s>Gespeichert, aber eine Adresse funktioniert so nicht: sie muss mit http:// beginnen.</p>"
+                     : "<p class=s>Saved, but one address will not work: it has to start with http://.</p>";
+    h += "<form method=post action=/livestream>";
+    for (int i = 0; g_ls && i < LIVECAM_MAX; ++i) {
+        char row[160];
+        snprintf(row, sizeof(row), "<label>Stream %d<input name=n%d maxlength=32 value=\"", i + 1, i);
+        h += row;
+        html_escape_into(h, g_ls[i].name);
+        snprintf(row, sizeof(row), "\" placeholder='%s'></label><label>%s<input name=u%d maxlength=%d value=\"",
+                 de ? "Name, z. B. Garten" : "Name, e.g. Garden", de ? "Kamera-Adresse" : "Camera URL", i, LIVECAM_URL_MAX - 1);
+        h += row;
+        html_escape_into(h, g_ls[i].url);
+        h += "\" placeholder='http://192.168.1.10:1984/api/stream.mjpeg?src=camera'></label>";
+    }
+    h += "<button type=submit>";
     h += de ? "Speichern" : "Save";
     h += "</button></form><p><small>";
     h += de ? "Eine einfache http://-Adresse eines MJPEG-Streams oder JPEG-Schnappschusses, z. B. go2rtc mit "
-              "/api/stream.mjpeg?src=NAME. Kleine Bilder (etwa 466x262, wenige KB). Leer lassen l&ouml;scht sie."
+              "/api/stream.mjpeg?src=NAME. Kleine Bilder (etwa 466x262, wenige KB). "
+              "Am Orb w&auml;hlt Drehen in der App Livestream die Kamera. Leere Adresse l&ouml;scht sie."
             : "A plain http:// MJPEG stream or JPEG snapshot URL, e.g. go2rtc's "
-              "/api/stream.mjpeg?src=NAME. Keep frames small (about 466x262, a few KB each). Leave it empty to clear it.";
+              "/api/stream.mjpeg?src=NAME. Keep frames small (about 466x262, a few KB each). "
+              "On the Orb, turning the knob in the Livestream app chooses the camera. An empty address removes it.";
     h += "</small></p></body></html>";
     g_web.send(200, "text/html", h);
 }
@@ -4776,11 +4914,12 @@ void setup() {
                    tickerview::onEnter, tickerview::onExit, !theme_style::apps().ticker);  // turn steps the watchlist; onEnter takes the strip canvas only when the design curves it
 #endif
 #if LIVECAM_ENABLED
-    load_livestream_url();
-    livecamview::init(g_livestreamUrl);
+    load_livestreams();
+    livecamview::init();
+    ls_show();
     psram_mark("after livecamview");
-    app_shell::add(livecamview::screen(), LIVECAM_NAME, nullptr, nullptr, false,
-                   livecamview::onEnter, livecamview::onExit, false);  // onEnter opens the stream, onExit closes it
+    app_shell::add(livecamview::screen(), LIVECAM_NAME, nullptr, livestream_turn, false,
+                   livecamview::onEnter, livestream_exit, false);  // onEnter opens the stream, onExit closes it; turn: camera
 #endif
     radio::begin();
     radioview::init();
@@ -5256,7 +5395,7 @@ void setup() {
     g_web.on("/vol", handleVol);
     g_web.on("/alerts", handleAlerts);
     g_web.on("/idle", handleIdle);
-    g_web.on("/livestream", handleLivestream);   // the Livestream app's camera URL
+    g_web.on("/livestream", handleLivestream);   // the Livestream app's cameras
     g_web.on("/night", handleNight);             // night mode and its hours (2.43.0)
     g_web.on("/alarm", handleAlarm);             // the alarm clock (2.46.0)
     g_web.on("/radio", handleRadio);             // the Radio app's stations (2.47.0)
@@ -5387,6 +5526,9 @@ void loop() {
     }
     radio::tick();                  // the volume, written once it settles
     radioview::tick();              // the stream's status and title, while the page is up
+#if LIVECAM_ENABLED
+    livestream_tick();              // the camera the knob settled on
+#endif
     if (alarm_clock::tick()) {      // the alarm went up: wake the screen, as for the podcast
         display::noteActivity();
         if (g_idle) { g_idle = false; applyBrightness(); }
