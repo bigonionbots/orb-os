@@ -3617,6 +3617,56 @@ static void html_escape_into(String &out, const char *s) {
     }
 }
 
+// ---- a list whose length the owner chooses: the pages /radio and /livestream ----
+//
+// Every slot is a <fieldset>, and the ones past the chosen number are hidden AND disabled, so
+// the browser does not send them. The dropdown only changes the page; nothing is stored until
+// Save. Lowering it past a filled row names what would go and asks first.
+static void how_many_html(String &h, const char *label, int count, int most) {
+    char b[64];
+    h += "<style>select{font-size:16px;padding:9px 10px;margin:.5em 0 1.2em;background:#fff;color:#2a2622;"
+         "border:1px solid #d0d0cf;border-radius:9px;display:block;min-width:6em}"
+         "fieldset{border:0;padding:0;margin:0 0 1em;min-width:0}fieldset[hidden]{display:none}</style><label>";
+    h += label;
+    h += "<select name=c id=c>";
+    for (int n = 1; n <= most; ++n) {
+        snprintf(b, sizeof(b), "<option%s>%d</option>", n == count ? " selected" : "", n);
+        h += b;
+    }
+    h += "</select></label>";
+}
+// After the last row, inside the form's page.
+static void how_many_script(String &h) {
+    h += "<script>(function(){var c=document.getElementById('c'),r=document.querySelectorAll('fieldset'),n=+c.value;"
+         "c.onchange=function(){var w=+c.value,g=[];"
+         "for(var i=w;i<n;i++){var q=r[i].querySelectorAll('input'),a=q[0].value.trim(),u=q[1].value.trim();"
+         "if(a||u)g.push((i+1)+': '+(a||u))}"
+         "if(g.length&&!confirm('";
+    h += lang::de() ? "Beim Speichern werden diese gelöscht:" : "Saving will remove these:";
+    h += "\\n\\n'+g.join('\\n'))){c.value=n;return}"
+         "n=w;for(i=0;i<r.length;i++)r[i].hidden=r[i].disabled=i>=n}})()</script>";
+}
+// Whether a save touches slot i, and with what. A slot past the chosen number is emptied; one
+// the browser simply did not send (a page opened before an update) is left alone.
+static bool how_many_arg(int i, String &name, String &url) {
+    char kn[8], ku[8];
+    snprintf(kn, sizeof(kn), "n%d", i);
+    snprintf(ku, sizeof(ku), "u%d", i);
+    name = ""; url = "";
+    const int chosen = g_web.arg("c").toInt();
+    if (chosen >= 1 && i >= chosen) return true;
+    if (!g_web.hasArg(ku)) return false;
+    name = g_web.arg(kn); name.trim();
+    url  = g_web.arg(ku); url.trim();
+    return true;
+}
+// Sends what a page has so far and empties it, so ten rows of long addresses never stand in
+// internal RAM together. Never sends an empty chunk: that one ends the page.
+static void send_part(String &h) {
+    if (h.length()) g_web.sendContent(h.c_str(), h.length());
+    h = "";
+}
+
 static void handleLivestream() {
     const bool saved = g_web.hasArg("u0");
     bool bad = false;
@@ -3669,7 +3719,7 @@ static void handleLivestream() {
     g_web.send(200, "text/html", h);
 }
 
-// http://theorb.local/radio: the Radio app's stations (2.47.0). Up to five, each a name and an
+// http://theorb.local/radio: the Radio app's stations (2.47.0). One to ten, each a name and an
 // MP3 stream address; radio::setStation() checks and stores them, and a station playing right
 // now whose address changed is restarted on the new one.
 static void handleRadio() {
@@ -3677,17 +3727,17 @@ static void handleRadio() {
     bool saved = false, bad = false;
     if (g_web.hasArg("u0")) {
         for (int i = 0; i < radio::MAX_STATIONS; ++i) {
-            char kn[4], ku[4];
-            snprintf(kn, sizeof(kn), "n%d", i);
-            snprintf(ku, sizeof(ku), "u%d", i);
-            String nm = g_web.arg(kn); nm.trim();
-            String u  = g_web.arg(ku); u.trim();
+            String nm, u;
+            if (!how_many_arg(i, nm, u)) continue;
             if (!radio::setStation(i, nm.c_str(), u.c_str())) bad = true;
         }
+        if (g_web.hasArg("c")) radio::setSlots(g_web.arg("c").toInt());
         saved = true;
     }
+    g_web.setContentLength(CONTENT_LENGTH_UNKNOWN);   // sent in parts, see send_part()
+    g_web.send(200, "text/html", "");
     String h;
-    h.reserve(6400);
+    h.reserve(3000);
     h += "<!doctype html><html><head><meta charset=utf-8>"
          "<meta name=viewport content='width=device-width,initial-scale=1'>"
          "<title>Radio</title><style>" WEB_CSS "</style></head><body>";
@@ -3696,21 +3746,27 @@ static void handleRadio() {
     if (saved && !bad) h += de ? "<p class=s>Gespeichert.</p>" : "<p class=s>Saved.</p>";
     if (bad) h += de ? "<p class=s>Gespeichert, aber eine Adresse wurde nicht angenommen: sie muss mit http:// oder https:// beginnen.</p>"
                      : "<p class=s>Saved, but one address was refused: it has to start with http:// or https://.</p>";
-    h += "<form method=post action=/radio>";
+    h += "<form method=post action=/radio autocomplete=off>";
+    const int slots = radio::slots();
+    how_many_html(h, de ? "Wie viele Sender?" : "How many stations?", slots, radio::MAX_STATIONS);
     for (int i = 0; i < radio::MAX_STATIONS; ++i) {
+        send_part(h);
         char row[160];
-        snprintf(row, sizeof(row), "<label>%s %d<input name=n%d maxlength=32 value=\"", de ? "Sender" : "Station", i + 1, i);
+        snprintf(row, sizeof(row), "<fieldset%s><label>%s %d<input name=n%d maxlength=32 value=\"", i < slots ? "" : " hidden disabled", de ? "Sender" : "Station", i + 1, i);
         h += row;
         html_escape_into(h, radio::name(i));
         snprintf(row, sizeof(row), "\" placeholder='%s'></label><label>%s<input name=u%d maxlength=200 value=\"",
                  de ? "Name, z. B. WDR 2" : "Name, e.g. WDR 2", de ? "Stream-Adresse" : "Stream URL", i);
         h += row;
         html_escape_into(h, radio::url(i));
-        h += "\" placeholder='https://.../stream.mp3'></label>";
+        h += "\" placeholder='https://.../stream.mp3'></label></fieldset>";
     }
     h += "<button type=submit>";
     h += de ? "Speichern" : "Save";
-    h += "</button></form><p><small>";
+    h += "</button></form>";
+    how_many_script(h);
+    send_part(h);
+    h += "<p><small>";
     h += de ? "MP3-Streams (die meisten Radiosender bieten einen an, oft mit &bdquo;mp3&ldquo; und der Bitrate in der Adresse). "
               "Am Orb in der App Radio: gestoppt w&auml;hlt Drehen den Sender und Dr&uuml;cken spielt ab; "
               "w&auml;hrend er spielt, regelt Drehen die Lautst&auml;rke und Dr&uuml;cken stoppt. "
@@ -3722,7 +3778,8 @@ static void handleRadio() {
               "While the radio plays the Orb fetches nothing else (weather, aircraft, news); "
               "leaving the Radio app ends the stream. An empty address removes the station.";
     h += "</small></p></body></html>";
-    g_web.send(200, "text/html", h);
+    send_part(h);
+    g_web.sendContent("", 0);    // ends the page
 }
 
 // http://theorb.local/night: night mode and its hours (2.43.0), the same three choices and

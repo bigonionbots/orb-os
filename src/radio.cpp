@@ -36,8 +36,11 @@
 namespace {
 
 // ---- settings ----------------------------------------------------------------------------
-char s_name[radio::MAX_STATIONS][33];
-char s_url[radio::MAX_STATIONS][201];
+// In PSRAM (over 2 KB for ten). nullptr until begin(), and for good if that found no PSRAM, so
+// everything outside begin() reads a station through radio::name() and radio::url().
+struct Station { char name[33]; char url[201]; };
+Station *s_st = nullptr;
+int s_slots = 1;                      // what the owner chose on the web page; see radio::slots()
 volatile int s_sel = 0;
 volatile int s_vol = 40;
 uint32_t s_volDirtyAt = 0;            // millis() of the last change not yet written
@@ -397,7 +400,7 @@ void decode_task(void *) {
 int first_with_url(int from, int dir) {
     for (int k = 0; k < radio::MAX_STATIONS; ++k) {
         const int i = ((from + dir * k) % radio::MAX_STATIONS + radio::MAX_STATIONS) % radio::MAX_STATIONS;
-        if (s_url[i][0]) return i;
+        if (radio::url(i)[0]) return i;
     }
     return -1;
 }
@@ -415,7 +418,7 @@ void radio::serviceNet(void (*aliveFn)()) {
     ring_clear(gen);
     if (!s_ns) return;
     char url[201];
-    snprintf(url, sizeof(url), "%s", s_url[s_sel]);
+    snprintf(url, sizeof(url), "%s", radio::url(s_sel));
     if (!url[0]) { s_want = false; set_status(tr("No station set", "Kein Sender eingetragen")); return; }
     if (WiFi.status() != WL_CONNECTED) {
         set_status(tr("No WiFi", "Kein WLAN"));
@@ -433,19 +436,22 @@ void radio::serviceNet(void (*aliveFn)()) {
 }
 
 void radio::begin() {
+    s_st = (Station *)heap_caps_calloc(MAX_STATIONS, sizeof(Station), MALLOC_CAP_SPIRAM);
+    if (!s_st) { Serial.println("[radio] no PSRAM for the stations"); return; }
     Preferences p;
     p.begin("capsuleradar", true);
     for (int i = 0; i < MAX_STATIONS; ++i) {
         char k[8];
         // Station 1 of an Orb that never saved one is the default; a cleared one stays cleared.
         const bool dflt = i == 0;
-        key(k, "rdN", i); snprintf(s_name[i], sizeof(s_name[i]), "%s", p.getString(k, dflt ? RADIO_DEFAULT_NAME : "").c_str());
-        key(k, "rdU", i); snprintf(s_url[i],  sizeof(s_url[i]),  "%s", p.getString(k, dflt ? RADIO_DEFAULT_URL : "").c_str());
+        key(k, "rdN", i); snprintf(s_st[i].name, sizeof(s_st[i].name), "%s", p.getString(k, dflt ? RADIO_DEFAULT_NAME : "").c_str());
+        key(k, "rdU", i); snprintf(s_st[i].url,  sizeof(s_st[i].url),  "%s", p.getString(k, dflt ? RADIO_DEFAULT_URL : "").c_str());
     }
     s_vol = p.getInt("rdVol", 40);
     s_sel = p.getInt("rdSel", 0);
+    s_slots = p.getInt("rdCnt", 1);
     p.end();
-    if (s_sel < 0 || s_sel >= MAX_STATIONS || !s_url[s_sel][0]) { const int f = first_with_url(0, 1); s_sel = f < 0 ? 0 : f; }
+    if (s_sel < 0 || s_sel >= MAX_STATIONS || !url(s_sel)[0]) { const int f = first_with_url(0, 1); s_sel = f < 0 ? 0 : f; }
     set_status(tr("Stopped", "Gestoppt"));
 
     s_ring = (uint8_t *)heap_caps_malloc(RING_SIZE, MALLOC_CAP_SPIRAM);
@@ -465,40 +471,57 @@ void radio::begin() {
     Serial.printf("[radio] ready, %d station(s)\n", stationCount());
 }
 
-const char *radio::name(int i) { return (i >= 0 && i < MAX_STATIONS) ? s_name[i] : ""; }
-const char *radio::url(int i)  { return (i >= 0 && i < MAX_STATIONS) ? s_url[i] : ""; }
+const char *radio::name(int i) { return (i >= 0 && i < MAX_STATIONS && s_st) ? s_st[i].name : ""; }
+const char *radio::url(int i)  { return (i >= 0 && i < MAX_STATIONS && s_st) ? s_st[i].url : ""; }
 
 bool radio::setStation(int i, const char *nm, const char *u) {
-    if (i < 0 || i >= MAX_STATIONS) return false;
+    if (!s_st || i < 0 || i >= MAX_STATIONS) return false;
+    Station &st = s_st[i];
     if (!u) u = "";
     while (*u == ' ') ++u;
     if (u[0] && strncmp(u, "http://", 7) && strncmp(u, "https://", 8)) return false;
-    if (strlen(u) >= sizeof(s_url[i])) return false;
-    const bool wasPlaying = s_want && s_sel == i && strcmp(s_url[i], u) != 0;
-    snprintf(s_name[i], sizeof(s_name[i]), "%s", nm ? nm : "");
-    snprintf(s_url[i], sizeof(s_url[i]), "%s", u);
+    if (strlen(u) >= sizeof(st.url)) return false;
+    const bool wasPlaying = s_want && s_sel == i && strcmp(st.url, u) != 0;
+    // The web page sends every row: one that did not change costs no flash write. Station 1 is
+    // written even so, because clearing the default it never saved has to stick.
+    if (i && !strcmp(st.url, u) && !strcmp(st.name, nm ? nm : "")) return true;
+    snprintf(st.name, sizeof(st.name), "%s", nm ? nm : "");
+    snprintf(st.url, sizeof(st.url), "%s", u);
     Preferences p;
     p.begin("capsuleradar", false);
     char k[8];
-    key(k, "rdN", i); p.putString(k, s_name[i]);
-    key(k, "rdU", i); p.putString(k, s_url[i]);
+    key(k, "rdN", i); p.putString(k, st.name);
+    key(k, "rdU", i); p.putString(k, st.url);
     p.end();
-    if (!s_url[s_sel][0]) { const int f = first_with_url(0, 1); s_sel = f < 0 ? 0 : f; }
-    if (wasPlaying) { if (s_url[i][0]) ++s_gen; else stop(); }
+    if (!url(s_sel)[0]) { const int f = first_with_url(0, 1); s_sel = f < 0 ? 0 : f; }
+    if (wasPlaying) { if (st.url[0]) ++s_gen; else stop(); }
     ++s_changes;
     return true;
 }
 
 int radio::stationCount() {
     int n = 0;
-    for (int i = 0; i < MAX_STATIONS; ++i) if (s_url[i][0]) ++n;
+    for (int i = 0; i < MAX_STATIONS; ++i) if (url(i)[0]) ++n;
     return n;
+}
+
+int radio::slots() {
+    int n = s_slots;
+    for (int i = 0; i < MAX_STATIONS; ++i) if (url(i)[0] && n < i + 1) n = i + 1;
+    return n < 1 ? 1 : n > MAX_STATIONS ? MAX_STATIONS : n;
+}
+
+void radio::setSlots(int n) {
+    n = n < 1 ? 1 : n > MAX_STATIONS ? MAX_STATIONS : n;
+    if (n == s_slots) return;
+    s_slots = n;
+    Preferences p; p.begin("capsuleradar", false); p.putInt("rdCnt", n); p.end();
 }
 
 int radio::selected() { return s_sel; }
 
 void radio::select(int i) {
-    if (i < 0 || i >= MAX_STATIONS || !s_url[i][0] || i == s_sel) return;
+    if (i < 0 || i >= MAX_STATIONS || !url(i)[0] || i == s_sel) return;
     s_sel = i;
     set_title("");
     if (s_want) ++s_gen;
@@ -513,7 +536,7 @@ void radio::step(int dir) {
 
 void radio::play() {
     if (s_want) return;
-    if (!s_url[s_sel][0]) { set_status(tr("No station set", "Kein Sender eingetragen")); return; }
+    if (!url(s_sel)[0]) { set_status(tr("No station set", "Kein Sender eingetragen")); return; }
     set_title("");
     ++s_gen;
     s_want = true;

@@ -58,7 +58,7 @@ void refresh() {
 
     if (n == 0) {
         lv_label_set_text(s_station, tr("No station", "Kein Sender"));
-        lv_label_set_text(s_status, tr("Add up to five on", "Bis zu fünf eintragen auf"));
+        lv_label_set_text(s_status, tr("Add up to ten on", "Bis zu zehn eintragen auf"));
         lv_label_set_text(s_title, "theorb.local/radio");
         lv_label_set_text(s_hint, "");
         lv_label_set_text(s_sym, LV_SYMBOL_PLAY);

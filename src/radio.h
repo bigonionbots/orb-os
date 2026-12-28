@@ -1,5 +1,5 @@
 #pragma once
-// Internet radio: up to five MP3 streams, set on theorb.local/radio, played through the
+// Internet radio: up to MAX_STATIONS MP3 streams, set on theorb.local/radio, played through the
 // speaker from the Radio app. See radio.cpp for how the stream gets from the network to I2S.
 //
 // While a stream plays the network task fetches nothing else (main.cpp asks busy()): an HTTPS
@@ -10,7 +10,7 @@
 #include <stddef.h>
 
 namespace radio {
-    constexpr int MAX_STATIONS = 5;
+    constexpr int MAX_STATIONS = 10;
 
     void begin();                          // after audio_begin(): settings + the two tasks
 
@@ -18,6 +18,8 @@ namespace radio {
     const char *url(int i);
     bool setStation(int i, const char *name, const char *url);   // persists; false if invalid
     int  stationCount();                   // slots with a URL
+    int  slots();                          // how many the web page offers, 1..MAX_STATIONS:
+    void setSlots(int n);                  // the owner's choice, never fewer than are filled
 
     int  selected();                       // 0..MAX_STATIONS-1, always a slot with a URL if any
     void select(int i);                    // while playing: switches the stream
