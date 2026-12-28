@@ -407,6 +407,7 @@ language (2.45), share the start page's light look, and the start page is ordere
 | **`/radio`** | The Radio app: on/off, how many stations (one to ten), and for each a name and a stream address (2.47) |
 | **`/meshcore`** | The MeshCore app: on/off and which repeater it shows |
 | **`/podcast`** Podcast info | The new-episode notice: on/off, the podcast feed, and a test button |
+| **`/backup`** | Save the settings to the SD card, or restore them from it |
 | **`/updatecheck`** | Ask GitHub now whether there is a newer firmware, with the way to install it |
 | **`/health`** | A readout of memory, WiFi and uptime, for when something seems wrong (not linked from the start page) |
 
@@ -429,7 +430,14 @@ Open Settings from the app menu; turn to choose, push to enter, *Back* to leave.
 | **Theme** | The themes on the card |
 | **Language** | English or Deutsch |
 | **Check for update** | Ask GitHub now |
+| **Backup** | Save the settings to the SD card, or restore them (push twice; restarts the Orb) |
 | **Reset** | Wipes WiFi and every setting and starts the WiFi setup again, for handing the Orb on |
+
+**Backup** writes `/orb-settings.json` on the SD card: location, display, sound, alarm, units, which apps are on,
+radio stations, cameras, the MeshCore node and the podcast feed. Restore it after a reset or a fresh flash, or put
+the card in another Orb. WiFi networks and passwords are never in it. Camera addresses are, so if one contains a
+password, anybody with the card can read it. The backup before the last one is kept as `/orb-settings-old.json`;
+to go back to it, rename it on a computer.
 
 **Pixel shift** (Display, on by default): every three minutes the whole picture moves two pixels, never more
 than four from the centre, so the parts of a dial that never move wear the AMOLED evenly instead of burning in.

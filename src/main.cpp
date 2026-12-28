@@ -38,6 +38,7 @@
 #include "clock_wind.h"    // the clock's virtual mainspring, THEME_CAPS 37
 #include "wind_notice.h"   // ...and the panel that asks for it
 #include "podcast.h"       // a new episode of the chosen podcast, on the glass until answered
+#include "settings_backup.h"
 #include "radio.h"         // internet radio (2.47.0): stations from theorb.local/radio
 #include "radio_view.h"
 #include "strom_view.h"     // "Stromnetz" (2.48.0): Germany's grid, frequency, load and generation
@@ -3002,6 +3003,7 @@ static void handleRoot() {
     }
     root_link("/night", de ? "Nachtmodus" : "Night mode");
     root_link("/network", de ? "WLAN" : "WiFi network");
+    root_link("/backup", de ? "Einstellungen sichern" : "Back up the settings");
     root_link("/updatecheck", de ? "Firmware-Update" : "Firmware update");
     // Upstream 2.16.64 guarded this link: with no OTA partition the page it points at
     // 404s, so advertising it is a lie.
@@ -3804,6 +3806,80 @@ static void handleRadio() {
     h += "</small></p></body></html>";
     send_part(h);
     g_web.sendContent("", 0);    // ends the page
+}
+
+// ---- the settings to the SD card and back: Settings > Backup and http://theorb.local/backup ----
+
+void host_backup_state(char *out, size_t n) {
+    char when[24];
+    const settings_backup::Result r = settings_backup::info(when, sizeof(when));
+    if (r != settings_backup::DONE) snprintf(out, n, "%s", settings_backup::text(r));
+    else if (when[0])             snprintf(out, n, tr("On the card: %s", "Auf der Karte: %s"), when);
+    else                          snprintf(out, n, "%s", tr("A backup is on the card", "Sicherung auf der Karte"));
+}
+bool host_backup_save(char *msg, size_t n) {
+    char when[24] = "";
+    struct tm t;
+    if (orb_local_time(&t)) strftime(when, sizeof(when), "%Y-%m-%d %H:%M", &t);
+    const settings_backup::Result r = settings_backup::save(when);
+    const bool ok = r == settings_backup::DONE;
+    snprintf(msg, n, "%s", ok ? tr("Saved to the SD card", "Auf der SD-Karte gesichert") : settings_backup::text(r));
+    diag::log("settings backup: %s", ok ? "saved" : settings_backup::text(r));
+    return ok;
+}
+// The restart is what loads the settings. It comes after a full store too: some are in then,
+// and an Orb half on the old ones would be harder to understand than one that says so.
+bool host_backup_restore(char *msg, size_t n) {
+    const settings_backup::Result r = settings_backup::restore();
+    const bool ok = r == settings_backup::DONE, restart = ok || r == settings_backup::STORE_FULL;
+    snprintf(msg, n, "%s", ok ? tr("Restored. Restarting", "Geladen. Neustart") : settings_backup::text(r));
+    diag::log("settings restore: %s", ok ? "done" : settings_backup::text(r));
+    if (restart) g_rebootAtMs = millis() + 2500;   // time to read the line and for the page to leave
+    return restart;
+}
+
+static void handleBackup() {
+    const bool de = lang::de();
+    char msg[64] = "";
+    bool ok = false, restarting = false;
+    if (g_web.method() == HTTP_POST) {
+        if (g_web.arg("do") == "save")         ok = host_backup_save(msg, sizeof(msg));
+        else if (g_web.arg("do") == "restore") ok = restarting = host_backup_restore(msg, sizeof(msg));
+    }
+    String h;
+    h.reserve(2600);
+    h += "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>";
+    if (restarting) h += "<meta http-equiv=refresh content='15;url=/'>";
+    h += "<title>Backup</title><style>" WEB_CSS "a.bk{color:#7a7570;text-decoration:none;font-size:.9em}</style></head><body>"
+         "<a class=bk href='/'>&lsaquo; ";
+    h += de ? "&Uuml;bersicht" : "Overview";
+    h += "</a><h2>";
+    h += de ? "Einstellungen sichern" : "Back up the settings";
+    h += "</h2>";
+    if (msg[0]) { h += ok ? "<p class=s>" : "<p class=e>"; h += msg; h += "</p>"; }
+    if (!restarting) {
+        char st[64];
+        host_backup_state(st, sizeof(st));
+        h += "<p>"; h += st; h += "</p><form method=post action=/backup><button name=do value=save>";
+        h += de ? "Auf SD-Karte sichern" : "Save to SD card";
+        h += "</button></form><form method=post action=/backup onsubmit=\"return confirm('";
+        h += de ? "Alle Einstellungen durch die Sicherung ersetzen? Der Orb startet neu."
+                : "Replace every setting with the backup? The Orb restarts.";
+        h += "')\"><button class=alt name=do value=restore>";
+        h += de ? "Von SD-Karte laden" : "Restore from SD card";
+        h += "</button></form><p><small>";
+        h += de ? "Gesichert werden Standort, Anzeige, Ton, Wecker, Einheiten, welche Apps an sind, Radiosender, Kameras, "
+                  "MeshCore-Knoten und Podcast-Feed, in <b>/orb-settings.json</b>. WLAN-Netze und ihre Passw&ouml;rter sind nicht dabei. "
+                  "Kamera-Adressen schon: steht ein Passwort in einer, kann es jeder lesen, der die Karte hat. "
+                  "Die vorige Sicherung bleibt als /orb-settings-old.json auf der Karte."
+                : "It holds the location, display, sound, alarm, units, which apps are on, radio stations, cameras, the MeshCore node "
+                  "and the podcast feed, in <b>/orb-settings.json</b>. WiFi networks and their passwords are not in it. "
+                  "Camera addresses are: if one contains a password, anybody with the card can read it. "
+                  "The backup before this one stays on the card as /orb-settings-old.json.";
+        h += "</small></p>";
+    }
+    h += "</body></html>";
+    g_web.send(200, "text/html", h);
 }
 
 // http://theorb.local/night: night mode and its hours (2.43.0), the same three choices and
@@ -5511,6 +5587,7 @@ void setup() {
     g_web.on("/night", handleNight);             // night mode and its hours (2.43.0)
     g_web.on("/alarm", handleAlarm);             // the alarm clock (2.46.0)
     g_web.on("/radio", handleRadio);             // the Radio app's stations (2.47.0)
+    g_web.on("/backup", handleBackup);           // the settings to the SD card, and back
     g_web.on("/network", HTTP_GET, handleNetworkPage);          // change WiFi from a browser
     g_web.on("/network/status", HTTP_GET, handleNetworkStatus);
     g_web.on("/network/scan", HTTP_GET, handleNetworkScan);

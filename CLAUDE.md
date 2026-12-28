@@ -25,12 +25,14 @@ pio run -e native -t exec                       # desktop simulator (needs SDL2 
 scripts/sim_dev.sh                              # simulator that rebuilds on every change
 ```
 
-There is no linter, and two host tests, for the knob's rock gesture and the pixel shift. What there is:
+There is no linter, and a few host tests: the knob's rock gesture, the pixel shift, the settings backup. What there is:
 
 ```bash
 g++ -std=c++17 -include math.h -Itests/knob_stubs -Isrc tests/jig_test.cpp src/input_router.cpp -o /tmp/jig_test && /tmp/jig_test
                                                    # add -DJIG_SIM_TEST -pthread to test sim_knob.cpp instead
 g++ -std=c++17 -Isrc tests/burnin_orbit_test.cpp -o /tmp/orbit_test && /tmp/orbit_test
+g++ -std=c++17 -Itests/backup_stubs -Isrc -I.pio/libdeps/native/ArduinoJson/src tests/settings_backup_test.cpp src/settings_backup.cpp -o /tmp/backup_test && /tmp/backup_test
+python3 tests/backup_keys_check.py                 # every saved setting is in the backup's list, or left out on purpose
 SIM_SELFTEST=1 .pio/build/native/program           # drives knob -> menu -> settings through the real input router
 .pio/build/native/program --themeshot <prefix>     # headless captures of what the device renders
 ```

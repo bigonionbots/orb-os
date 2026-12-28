@@ -99,6 +99,9 @@ extern bool host_podcast_enabled();
 extern void host_podcast_set_enabled(bool on);
 extern void host_update_lines(char *state, size_t n, char *how, size_t m);   // Settings > Check for update
 extern void host_update_check_now();
+extern void host_backup_state(char *out, size_t n);                  // Settings > Backup: when the one on the card is from
+extern bool host_backup_save(char *msg, size_t n);
+extern bool host_backup_restore(char *msg, size_t n);               // restarts the Orb a moment later if it worked
 extern void host_mesh_set_shown(bool on);
 // Settings > Apps (main.cpp): every app on or off, through one switch.
 extern int  host_app_count();
@@ -118,7 +121,7 @@ namespace {
     enum Mode { MODE_MENU, MODE_DISPLAY, MODE_BRIGHT, MODE_LOCATION, MODE_RECENT, MODE_SEARCH, MODE_SOUND, MODE_VOLUME, MODE_ABOUT,
                 MODE_WIFI_LIST, MODE_WIFI_PASSWORD, MODE_WIFI_STATUS, MODE_RESET_CONFIRM, MODE_UNITS, MODE_CHIME_SELECT,
                 MODE_THEME_SELECT, MODE_THEME_NOTICE, MODE_DESIGN_SELECT, MODE_DESIGN_NOTICE, MODE_RANGE,
-                MODE_FIRSTBOOT, MODE_FIRSTBOOT_PHONE, MODE_NO_SDCARD, MODE_STREAM_URL, MODE_LANGUAGE, MODE_STREAM, MODE_APPS, MODE_MESH, MODE_PODCAST, MODE_UPDATE, MODE_ALARM, MODE_INFO };
+                MODE_FIRSTBOOT, MODE_FIRSTBOOT_PHONE, MODE_NO_SDCARD, MODE_STREAM_URL, MODE_LANGUAGE, MODE_STREAM, MODE_APPS, MODE_MESH, MODE_PODCAST, MODE_UPDATE, MODE_ALARM, MODE_INFO, MODE_BACKUP };
 
     // --- main settings menu ---
     // ITEM_RANGE was added when touch (and with it the on-screen zoom button) was
@@ -134,9 +137,9 @@ namespace {
     // stays, for openAboutPage() (a splash pushed from Orb Studio lands on it at boot).
     // ITEM_APPS (2.45.0, every app on or off) took the Satellites row's place in the count and
     // moved up after Display, so a theme's default selection past Display moves by at most one.
-    enum { ITEM_DISPLAY = 0, ITEM_APPS, ITEM_LOCATION, ITEM_SOUND, ITEM_UNITS, ITEM_RANGE, ITEM_STREAM, ITEM_MESH, ITEM_PODCAST, ITEM_WIFI, ITEM_DESIGN, ITEM_LANGUAGE, ITEM_UPDATE, ITEM_RESET, ITEM_BACK, ITEM_COUNT };
-    const char *ITEM_LABELS[ITEM_COUNT]    = { "Display", "Apps", "Location", "Sound", "Units", "Range", "Livestream", "MeshCore", "Podcast notice", "WiFi", "Theme", "Language", "Check for update", "Reset", "Back" };
-    const char *ITEM_LABELS_DE[ITEM_COUNT] = { "Anzeige", "Apps", "Standort", "Ton", "Einheiten", "Reichweite", "Livestream", "MeshCore", "Podcast-Hinweis", "WLAN", "Design", "Sprache", "Update prüfen", "Zurücksetzen", "Zurück" };
+    enum { ITEM_DISPLAY = 0, ITEM_APPS, ITEM_LOCATION, ITEM_SOUND, ITEM_UNITS, ITEM_RANGE, ITEM_STREAM, ITEM_MESH, ITEM_PODCAST, ITEM_WIFI, ITEM_DESIGN, ITEM_LANGUAGE, ITEM_UPDATE, ITEM_BACKUP, ITEM_RESET, ITEM_BACK, ITEM_COUNT };
+    const char *ITEM_LABELS[ITEM_COUNT]    = { "Display", "Apps", "Location", "Sound", "Units", "Range", "Livestream", "MeshCore", "Podcast notice", "WiFi", "Theme", "Language", "Check for update", "Backup", "Reset", "Back" };
+    const char *ITEM_LABELS_DE[ITEM_COUNT] = { "Anzeige", "Apps", "Standort", "Ton", "Einheiten", "Reichweite", "Livestream", "MeshCore", "Podcast-Hinweis", "WLAN", "Design", "Sprache", "Update prüfen", "Sicherung", "Zurücksetzen", "Zurück" };
     // Settings > Language: each language named in itself, so whoever cannot read the current
     // one can still find their own.
     enum { LNG_EN = 0, LNG_DE, LNG_BACK, LNG_COUNT };
@@ -147,6 +150,7 @@ namespace {
     constexpr int APPS_ROWS_MAX = app_shell::APP_COUNT + 1;
     enum { MSH_BACK = 0, MSH_COUNT };                // Settings > MeshCore: where the node is set
     enum { PCN_SHOW = 0, PCN_BACK, PCN_COUNT };      // Settings > Podcast notice: on/off, and where it is set
+    enum { BAK_SAVE = 0, BAK_RESTORE, BAK_BACK, BAK_COUNT };   // Settings > Backup: the settings to the SD card, and back
     enum { UPD_CHECK = 0, UPD_BACK, UPD_COUNT };     // Settings > Check for update: ask now, and where to install
     // The Alarm page (2.46.0): on/off, the time, Back. Not a Settings item: it is its own entry
     // in the app menu (app_shell::APP_ALARM), drawn on this screen, and Back leaves to the menu.
@@ -473,6 +477,13 @@ namespace {
     lv_obj_t *s_updState  = nullptr;         // "Neu: 2.38.0  (hier 2.37.2)"
     lv_obj_t *s_updHow    = nullptr;         // where and how to install
     int       s_updSel    = 0;
+    lv_obj_t *s_bakPage   = nullptr;         // Settings > Backup
+    lv_obj_t *s_bakHl     = nullptr;
+    lv_obj_t *s_bakItems[BAK_COUNT] = { nullptr };
+    lv_obj_t *s_bakState  = nullptr;         // "Saved 2026-12-28 14:20", or how the last push went
+    lv_obj_t *s_bakHow    = nullptr;         // what is in it: said even by a theme that hides hints
+    int       s_bakSel    = 0;
+    bool      s_bakArmed  = false;           // Restore was pushed once: the next push does it
     lv_obj_t *s_almPage   = nullptr;         // the Alarm page (its own entry in the app menu)
     lv_obj_t *s_almHl     = nullptr;
     lv_obj_t *s_almItems[ALM_COUNT] = { nullptr };
@@ -1032,6 +1043,22 @@ namespace {
         wheel_layout(s_updItems, UPD_COUNT, s_updSel, s_updHl);
     }
 
+    void refresh_backup_menu() {
+        lv_obj_set_style_text_color(s_bakState, lv_color_hex(chrome().itemColor), 0);
+        lv_obj_set_style_text_color(s_bakHow, lv_color_hex(chrome().itemColor), 0);
+        lv_label_set_text(s_bakItems[BAK_SAVE], tr("Save to SD card", "Auf SD-Karte sichern"));
+        lv_label_set_text(s_bakItems[BAK_RESTORE], s_bakArmed ? tr("Push again to restore", "Nochmal drücken: laden")
+                                                              : tr("Restore from SD card", "Von SD-Karte laden"));
+        lv_label_set_text(s_bakItems[BAK_BACK], tr("Back", "Zurück"));
+        wheel_layout(s_bakItems, BAK_COUNT, s_bakSel, s_bakHl);
+    }
+    // Reads the card, so once on opening the page and never on a turn of the knob.
+    void backup_state_from_card() {
+        char st[64];
+        host_backup_state(st, sizeof(st));
+        lv_label_set_text(s_bakState, st);
+    }
+
     // The Alarm page. Pressing Time turns the knob into the time, a quarter hour a detent,
     // the way the night hours are set on the Display page; pressing again leaves it.
     void refresh_alarm_menu() {
@@ -1292,6 +1319,7 @@ namespace {
         lv_obj_add_flag(s_mshPage, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_pcnPage, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_updPage, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_bakPage, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_almPage, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_infPage, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_designPage, LV_OBJ_FLAG_HIDDEN);
@@ -1310,6 +1338,7 @@ namespace {
         else if (m == MODE_MESH)     { lv_obj_clear_flag(s_mshPage, LV_OBJ_FLAG_HIDDEN); refresh_mesh_menu(); }
         else if (m == MODE_PODCAST)  { lv_obj_clear_flag(s_pcnPage, LV_OBJ_FLAG_HIDDEN); refresh_podcast_menu(); }
         else if (m == MODE_UPDATE)   { lv_obj_clear_flag(s_updPage, LV_OBJ_FLAG_HIDDEN); refresh_update_menu(); }
+        else if (m == MODE_BACKUP)   { lv_obj_clear_flag(s_bakPage, LV_OBJ_FLAG_HIDDEN); refresh_backup_menu(); }
         else if (m == MODE_ALARM)    { lv_obj_clear_flag(s_almPage, LV_OBJ_FLAG_HIDDEN); refresh_alarm_menu(); }
         else if (m == MODE_INFO)     { lv_obj_clear_flag(s_infPage, LV_OBJ_FLAG_HIDDEN); refresh_info(); }
         else if (m == MODE_RANGE)    { lv_obj_clear_flag(s_rangePage, LV_OBJ_FLAG_HIDDEN); refresh_range(); }
@@ -1668,6 +1697,12 @@ void settingsview::onTurn(int delta) {
         if (s_almSel < 0) s_almSel = 0;
         if (s_almSel >= ALM_COUNT) s_almSel = ALM_COUNT - 1;
         refresh_alarm_menu();
+    } else if (s_mode == MODE_BACKUP) {
+        s_bakSel += step;
+        if (s_bakSel < 0) s_bakSel = 0;
+        if (s_bakSel >= BAK_COUNT) s_bakSel = BAK_COUNT - 1;
+        s_bakArmed = false;                             // turning away takes the first push back
+        refresh_backup_menu();
     } else if (s_mode == MODE_UPDATE) {
         s_updSel += step;
         if (s_updSel < 0) s_updSel = 0;
@@ -1851,6 +1886,7 @@ void settingsview::onPress() {
         else if (s_sel == ITEM_UPDATE)  { s_updSel = 0; show_page(MODE_UPDATE); }
         else if (s_sel == ITEM_WIFI) { diag::log("wifi: enter (open list)"); start_wifi_scan(); show_page(MODE_WIFI_LIST); }
         else if (s_sel == ITEM_DESIGN) { s_designSel = 0; show_page(MODE_DESIGN_SELECT); }
+        else if (s_sel == ITEM_BACKUP)  { s_bakSel = 0; s_bakArmed = false; backup_state_from_card(); show_page(MODE_BACKUP); }
         else if (s_sel == ITEM_RESET) { show_page(MODE_RESET_CONFIRM); }
         else {                                          // Back -> return to the app switcher
             app_shell::setCaptured(false);
@@ -1958,6 +1994,23 @@ void settingsview::onPress() {
             refresh_apps_menu();
         } else {                                        // Back -> to the list, on this row
             s_sel = ITEM_APPS;
+            show_page(MODE_MENU);
+        }
+    } else if (s_mode == MODE_BACKUP) {
+        char msg[64];
+        if (s_bakSel == BAK_SAVE) {
+            host_backup_save(msg, sizeof(msg));
+            lv_label_set_text(s_bakState, msg);
+            refresh_backup_menu();
+        } else if (s_bakSel == BAK_RESTORE) {           // it replaces every setting: push twice
+            if (s_bakArmed) {
+                host_backup_restore(msg, sizeof(msg));
+                lv_label_set_text(s_bakState, msg);
+            }
+            s_bakArmed = !s_bakArmed;
+            refresh_backup_menu();
+        } else {                                        // Back -> to the list, on this row
+            s_sel = ITEM_BACKUP;
             show_page(MODE_MENU);
         }
     } else if (s_mode == MODE_UPDATE) {
@@ -2774,6 +2827,38 @@ void settingsview::init() {
     for (int i = 0; i < UPD_COUNT; ++i) {
         s_updItems[i] = lv_label_create(s_updPage);
         lv_label_set_text(s_updItems[i], "");
+    }
+
+    // --- Backup page: save, restore, Back ---
+    s_bakPage = lv_obj_create(s_screen);
+    lv_obj_remove_style_all(s_bakPage);
+    lv_obj_set_size(s_bakPage, SCREEN_W, SCREEN_H); lv_obj_center(s_bakPage);
+    lv_obj_clear_flag(s_bakPage, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *baktitle = lv_label_create(s_bakPage);
+    lv_label_set_text(baktitle, tr("Backup", "Sicherung"));
+    lv_obj_set_style_text_color(baktitle, C_DIM, 0);
+    lv_obj_set_style_text_font(baktitle, &font_de_16, 0);
+    lv_obj_align(baktitle, LV_ALIGN_CENTER, 0, -122);
+    reg_hint(baktitle);
+    s_bakState = lv_label_create(s_bakPage);              // not reg_hint(): see the podcast page
+    lv_label_set_text(s_bakState, "");
+    lv_label_set_long_mode(s_bakState, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(s_bakState, 320);
+    lv_obj_set_style_text_align(s_bakState, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(s_bakState, C_DIM, 0);
+    lv_obj_set_style_text_font(s_bakState, &font_de_16, 0);
+    lv_obj_align(s_bakState, LV_ALIGN_CENTER, 0, -98);
+    s_bakHow = lv_label_create(s_bakPage);
+    lv_label_set_text(s_bakHow, tr("WiFi passwords are not in it,\ncamera addresses are", "Ohne WLAN-Passwörter,\nmit Kamera-Adressen"));
+    lv_obj_set_style_text_align(s_bakHow, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(s_bakHow, C_DIM, 0);
+    lv_obj_set_style_text_font(s_bakHow, &font_de_14, 0);
+    lv_obj_align(s_bakHow, LV_ALIGN_CENTER, 0, 124);
+    s_bakHl = lv_obj_create(s_bakPage);
+    style_highlight(s_bakHl);
+    for (int i = 0; i < BAK_COUNT; ++i) {
+        s_bakItems[i] = lv_label_create(s_bakPage);
+        lv_label_set_text(s_bakItems[i], "");
     }
 
     // --- Alarm page: on/off, the time, Back ---
