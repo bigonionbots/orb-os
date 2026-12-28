@@ -7,6 +7,7 @@
 extern void host_update_bright(bool on);
 #include <lvgl.h>
 #include <stdio.h>
+#include <string.h>
 #ifdef ARDUINO
 #include <Arduino.h>
 #else
@@ -27,6 +28,9 @@ lv_obj_t *s_hint     = nullptr;
 lv_timer_t *s_timer  = nullptr;
 uint32_t  s_lastActivity = 0;
 bool      s_interrupted  = false;
+// The install finished and said so. The watchdog cannot tell that from a dead transfer by
+// itself: files stop arriving either way. See installed().
+bool      s_finished     = false;
 bool      s_rebootPending = false;
 // Waiting to be replaced by a USB flash. Changes what the watchdog below means: see
 // firmware_incoming().
@@ -34,6 +38,8 @@ bool      s_firmwareWait  = false;
 // A ready notice is up and waiting for a press. See update_ui.h.
 bool      s_awaitAck      = false;
 lv_timer_t *s_autoClear   = nullptr;
+
+const char *hint_power() { return tr("Keep power connected. Do not unplug.", "Strom angeschlossen lassen. Nicht ausstecken."); }
 
 void ensure() {
     if (s_panel) return;
@@ -67,7 +73,7 @@ void ensure() {
     lv_obj_align(s_sub, LV_ALIGN_CENTER, 0, 6);
 
     s_hint = lv_label_create(s_panel);
-    lv_label_set_text(s_hint, tr("Keep power connected. Do not unplug.", "Strom angeschlossen lassen. Nicht ausstecken."));
+    lv_label_set_text(s_hint, hint_power());
     lv_obj_set_style_text_color(s_hint, lv_color_hex(0x5a636e), 0);
     lv_obj_set_style_text_font(s_hint, &font_de_14, 0);
     lv_obj_align(s_hint, LV_ALIGN_CENTER, 0, 60);
@@ -78,6 +84,7 @@ void destroy() {
     const bool had = s_panel != nullptr;
     if (s_panel) { lv_obj_del(s_panel); s_panel = nullptr; s_title = s_sub = s_hint = nullptr; }
     s_interrupted = false;
+    s_finished = false;
     s_rebootPending = false;
     s_firmwareWait = false;
     s_awaitAck = false;
@@ -140,10 +147,14 @@ void watchdog_cb(lv_timer_t *) {
         }
         return;
     }
+    if (s_finished) {   // the outcome is on screen: leave it a moment, then make way
+        if (idle > 6000) destroy();
+        return;
+    }
     if (!s_interrupted && idle > 12000) {
         s_interrupted = true;
         lv_label_set_text(s_title, tr("Update interrupted", "Update abgebrochen"));
-        lv_label_set_text(s_sub, tr("The transfer stopped partway.\nNothing was changed. Install again from Orb Studio.", "Die Übertragung brach ab.\nNichts wurde geändert. Erneut aus Orb Studio installieren."));
+        lv_label_set_text(s_sub, tr("The transfer stopped partway.\nThe theme is incomplete. Install it again.", "Die Übertragung brach ab.\nDas Design ist unvollständig. Erneut installieren."));
 #ifdef ARDUINO
         Serial.println("[update_ui] transfer went quiet for 12s — showing 'interrupted', will clear");
 #endif
@@ -155,15 +166,38 @@ void watchdog_cb(lv_timer_t *) {
     }
 }
 
+// Another file after a stall, or after a finished theme (one send can carry several): back to
+// the receiving state.
+void resume_receiving() {
+    if (!s_interrupted && !s_finished) return;
+    s_interrupted = s_finished = false;
+    lv_label_set_text(s_title, tr("Updating theme", "Design wird aktualisiert"));
+    lv_label_set_text(s_hint, hint_power());
+}
+
+// A theme is complete. Nothing used to say so: every install went quiet at its end, and twelve
+// seconds later the watchdog called it interrupted.
+void installed() {
+    s_finished = true;
+    s_interrupted = false;
+    lv_label_set_text(s_title, tr("Theme installed", "Design installiert"));
+    lv_label_set_text(s_sub, tr("Choose it in Settings > Theme.", "Auswählen unter Einstellungen > Design."));
+    lv_label_set_text(s_hint, "");
+    if (!s_timer) s_timer = lv_timer_create(watchdog_cb, 1000, nullptr);
+#ifdef ARDUINO
+    Serial.println("[update_ui] theme installed");
+#endif
+}
+
 } // namespace
 
 void file_received(const char *name, int count) {
     ensure();
     s_lastActivity = millis();
-    if (s_interrupted) {   // the send resumed after a stall: back to the normal state
-        s_interrupted = false;
-        lv_label_set_text(s_title, tr("Updating theme", "Design wird aktualisiert"));
-    }
+    // _installed is the end of a theme, whatever sent it: the browser page, the cable and the
+    // WiFi pull all write it last, and a folder without it does not count as a theme.
+    if (name && !strcmp(name, "_installed")) { installed(); return; }
+    resume_receiving();
     char b[96];
     // Numbered, because the thing a person cannot tell from the desk is whether the device
     // is finished or merely between steps. Saying which step it is on says both.
@@ -178,10 +212,7 @@ void file_received(const char *name, int count) {
 void file_progress(const char *name, int count, uint32_t bytes) {
     ensure();                       // first chunk of the first file also raises the overlay
     s_lastActivity = millis();      // the whole point: this is activity
-    if (s_interrupted) {            // a big file mid-flight is not an interruption after all
-        s_interrupted = false;
-        lv_label_set_text(s_title, tr("Updating theme", "Design wird aktualisiert"));
-    }
+    resume_receiving();             // a big file mid-flight is not an interruption after all
     // Repainting per 400-byte chunk would spend more time in LVGL than on the transfer.
     static uint32_t s_painted = 0;
     if (millis() - s_painted < 500) return;
@@ -197,6 +228,7 @@ void rebooting() {
     // device should not flash an update screen for 400 ms on its way down.
     if (!s_panel) return;
     s_rebootPending = true;
+    lv_label_set_text(s_hint, hint_power());   // blank after an installed theme
     lv_label_set_text(s_title, tr("Restarting", "Neustart"));
     lv_label_set_text(s_sub, "Step 2 of 3 - restarting.\nThe screen goes dark for a few seconds,\nthen it prepares the artwork. Not finished yet.");
 #ifdef ARDUINO
@@ -276,6 +308,7 @@ void firmware_incoming() {
     ensure();
     s_lastActivity  = millis();
     s_interrupted   = false;
+    s_finished      = false;
     s_rebootPending = false;
     s_firmwareWait  = true;
     lv_label_set_text(s_title, tr("Updating firmware", "Firmware wird aktualisiert"));

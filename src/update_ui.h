@@ -21,6 +21,9 @@ namespace update_ui {
 // refreshes its counter. If files stop arriving and no reboot follows within ~12 s, the
 // overlay says the update was interrupted and then clears itself: a failed send must not
 // leave a permanent "updating" screen over a device that is otherwise fine.
+//
+// `_installed`, the file every install path writes last, ends the theme: the overlay says it is
+// installed and clears itself a few seconds later. Another file after it starts over.
 void file_received(const char *name, int count);
 
 // A CHUNK of the current file just landed. Files arrive whole before file_received() can be
