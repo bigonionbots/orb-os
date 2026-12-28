@@ -647,7 +647,7 @@ void load() {
         if (read_style_json(slug, "ticker_style.json", doc)) {
             if (doc["bg"].is<uint32_t>()) s_ticker.bg = doc["bg"].as<uint32_t>();
             if (doc["symbols"].is<const char *>())
-                strlcpy(s_ticker.symbols, doc["symbols"].as<const char *>(), sizeof(s_ticker.symbols));
+                snprintf(s_ticker.symbols, sizeof(s_ticker.symbols), "%s", doc["symbols"].as<const char *>());
             // Clamped to match Studio, in both directions. Under fifteen seconds is a
             // request every Orb makes four times a minute for a number that has not moved;
             // over fifteen minutes it is not a ticker any more.

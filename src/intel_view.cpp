@@ -29,6 +29,7 @@ static uint32_t millis() {
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <initializer_list>   // for (x : { a, b }); a Mac has it through other headers
 
 // The Intel screen: a title, a handful of headlines, and how old they are.
 //

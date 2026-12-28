@@ -466,7 +466,7 @@ void onQuotesReady() {
         // glance from across a room and a fraction is not.
         char dots[theme_style::TICKER_MAX_SYMBOLS * 2 + 1] = "";
         for (int i = 0; i < n && i < theme_style::TICKER_MAX_SYMBOLS; ++i)
-            strlcat(dots, i == s_sel ? "O " : ". ", sizeof(dots));
+            memcpy(dots + i * 2, i == s_sel ? "O " : ". ", 3);   // two marks a stock, and the end
         lv_label_set_text(s_dots, dots);
     }
 

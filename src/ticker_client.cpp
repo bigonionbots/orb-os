@@ -172,9 +172,9 @@ bool ticker_fetch_step() {
         if (n >= theme_style::TICKER_MAX_SYMBOLS) break;
         const char *sym = q["sym"] | "";
         if (!*sym) continue;
-        strlcpy(fresh[n].sym,  sym,            sizeof(fresh[n].sym));
-        strlcpy(fresh[n].name, q["name"] | "", sizeof(fresh[n].name));
-        strlcpy(fresh[n].cur,  q["cur"]  | "", sizeof(fresh[n].cur));
+        snprintf(fresh[n].sym,  sizeof(fresh[n].sym),  "%s", sym);
+        snprintf(fresh[n].name, sizeof(fresh[n].name), "%s", q["name"] | "");
+        snprintf(fresh[n].cur,  sizeof(fresh[n].cur),  "%s", q["cur"]  | "");
         fresh[n].price = q["price"] | 0.0f;
         fresh[n].prev  = q["prev"]  | 0.0f;
         fresh[n].at    = q["t"]     | 0u;

@@ -227,6 +227,7 @@ bool net_fetch_psram(const char *url, const char *userAgent,
 // block at 7 KB; with everything in PSRAM the MeshCore analyzer's JSON arrives every time.
 // Without a permit it allocates exactly as the stock esp_mbedtls_mem_calloc does, internal
 // only, so nothing that did not ask for TLS behaves any differently from before 2.33.0.
+#ifdef ARDUINO
 static volatile int s_tlsPermits = 0;
 
 static void *tls_calloc(size_t n, size_t size) {
@@ -240,3 +241,7 @@ static void tls_free(void *p) { heap_caps_free(p); }
 
 void net_tls_install() { mbedtls_platform_set_calloc_free(tls_calloc, tls_free); }
 void net_tls_permit(bool on) { s_tlsPermits = s_tlsPermits + (on ? 1 : -1); if (s_tlsPermits < 0) s_tlsPermits = 0; }
+#else   // the simulator fetches with libcurl
+void net_tls_install() {}
+void net_tls_permit(bool) {}
+#endif

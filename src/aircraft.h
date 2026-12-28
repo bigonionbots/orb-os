@@ -9,6 +9,7 @@
   using String = std::string;
 #endif
 #include <stdint.h>
+#include <math.h>   // NAN; a Mac has it through other headers, GCC does not
 
 struct Aircraft {
     String   hex;            // ICAO 24-bit id (stable key)

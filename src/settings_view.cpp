@@ -1321,7 +1321,7 @@ namespace {
         if (s_searching) {                        // the network task is looking; the knob stays live
             const int n = host_geocode_result(s_sugName, s_sugLat, s_sugLon, 4);
             if (n < 0) {
-                if (millis() - s_searchAt < 15000UL) return;
+                if (lv_tick_elaps(s_searchAt) < 15000UL) return;
                 s_sugCount = 0;                   // no answer in 15 s: stop saying "searching"
             } else {
                 s_sugCount = n;
@@ -1336,7 +1336,7 @@ namespace {
         if (--s_countdown > 0) return;
         s_pending = false;
         if (strlen(s_str) < 2) { s_sugCount = 0; refresh_search(); return; }
-        s_searching = true; s_searchAt = millis();
+        s_searching = true; s_searchAt = lv_tick_get();
         host_geocode_request(s_str);
         refresh_search();                         // paints "searching"; the answer comes in later ticks
     }

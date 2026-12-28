@@ -1,5 +1,6 @@
 #include "wx_radar.h"
 #include <mutex>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef ARDUINO
