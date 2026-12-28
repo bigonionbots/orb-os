@@ -85,6 +85,7 @@ extern void  host_set_range_km(float km);
 extern void host_livestream_url_get(int i, char *out, size_t n);
 extern void host_livestream_name_get(int i, char *out, size_t n);
 extern void host_livestream_set(int i, const char *name, const char *url);
+extern int  host_livestream_slots();       // how many of them to list, 1..LIVECAM_MAX
 extern bool host_livestream_shown();
 extern void host_livestream_set_shown(bool on);
 // Settings > Satellites > Show app (main.cpp; NVS "satShow").
@@ -141,7 +142,7 @@ namespace {
     enum { LNG_EN = 0, LNG_DE, LNG_BACK, LNG_COUNT };
     // Settings > Livestream: one row per camera (push edits its URL) and Back. Names are typed in
     // the browser. Whether the app is on is Settings > Apps.
-    enum { STR_BACK = LIVECAM_MAX, STR_COUNT };
+    enum { STR_COUNT = LIVECAM_MAX + 1 };            // labels: every camera and Back (or "Add camera" in a free slot's place)
     // Settings > Apps: one row per app this build carries and the theme shows, then Back.
     constexpr int APPS_ROWS_MAX = app_shell::APP_COUNT + 1;
     enum { MSH_BACK = 0, MSH_COUNT };                // Settings > MeshCore: where the node is set
@@ -946,8 +947,17 @@ namespace {
         wheel_layout(s_designItems, design_item_count(), s_designSel, s_designHl);
     }
 
+    // Settings > Livestream lists the cameras the owner chose to have, then "Add camera" while
+    // there is a slot left (so the knob alone can still add one), then Back.
+    int stream_back_row() {
+        const int n = host_livestream_slots();
+        return n < LIVECAM_MAX ? n + 1 : n;
+    }
+
     void refresh_stream_menu() {
-        for (int i = 0; i < LIVECAM_MAX; ++i) {
+        const int slots = host_livestream_slots(), back = stream_back_row();
+        if (s_strSel > back) s_strSel = back;       // the web page may have taken rows away
+        for (int i = 0; i < slots; ++i) {
             char nm[33], u[LIVECAM_URL_MAX], row[64];
             host_livestream_name_get(i, nm, sizeof(nm));
             host_livestream_url_get(i, u, sizeof(u));
@@ -956,8 +966,10 @@ namespace {
             else            snprintf(row, sizeof(row), "Stream %d", i + 1);
             lv_label_set_text(s_strItems[i], row);
         }
-        lv_label_set_text(s_strItems[STR_BACK], tr("Back", "Zurück"));
-        wheel_layout(s_strItems, STR_COUNT, s_strSel, s_strHl);
+        if (back > slots) lv_label_set_text(s_strItems[slots], tr("Add camera", "Kamera hinzufügen"));
+        lv_label_set_text(s_strItems[back], tr("Back", "Zurück"));
+        for (int i = back + 1; i < STR_COUNT; ++i) lv_label_set_text(s_strItems[i], "");
+        wheel_layout(s_strItems, back + 1, s_strSel, s_strHl);
     }
 
     void refresh_apps_menu() {
@@ -1640,7 +1652,7 @@ void settingsview::onTurn(int delta) {
     } else if (s_mode == MODE_STREAM) {
         s_strSel += step;
         if (s_strSel < 0) s_strSel = 0;
-        if (s_strSel >= STR_COUNT) s_strSel = STR_COUNT - 1;
+        if (s_strSel > stream_back_row()) s_strSel = stream_back_row();
         refresh_stream_menu();
     } else if (s_mode == MODE_APPS) {
         s_satSel += step;
@@ -1929,7 +1941,7 @@ void settingsview::onPress() {
     } else if (s_mode == MODE_WIFI_STATUS) {
         if (!s_wifiConnecting) show_page(MODE_WIFI_LIST);   // ignore while actively connecting
     } else if (s_mode == MODE_STREAM) {
-        if (s_strSel < LIVECAM_MAX) {
+        if (s_strSel < stream_back_row()) {             // a camera, or the free slot "Add camera" stands for
             host_livestream_url_get(s_strSel, s_url, sizeof(s_url));
             if (!s_url[0]) strcpy(s_url, "http://");
             s_wkbIdx = 0;

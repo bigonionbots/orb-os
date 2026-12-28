@@ -188,7 +188,7 @@ repeaters on their own, so yours needs no registration. Requests run every 12 ho
 A network camera full screen, from a plain-HTTP MJPEG stream or JPEG snapshot URL (for example
 go2rtc's `/api/stream.mjpeg?src=NAME`), inside the theme's frame. **Off on a new Orb:** switch it
 on under Settings → Apps and set the address at `http://theorb.local/livestream`, which has the switch too.
-**Up to five cameras** (2.47.2), each a name and an address: turn the knob to go from one to the next.
+**One to ten cameras**, each a name and an address; the page asks how many you want. Turn the knob to go from one to the next.
 Only the one on screen is connected, and the Orb comes back to the last one chosen.
 See [Livestream in detail](#livestream-in-detail) for what streams work.
 
@@ -403,7 +403,7 @@ language (2.45), share the start page's light look, and the start page is ordere
 | **`/alarm`** | The alarm: on/off, the time to the quarter hour, and a button to ring it now (2.46) |
 | **`/night`** | Night mode: off, by the clock, or always, and the hours (2.43) |
 | **`/network`** | See the current WiFi, search for networks and move the Orb to another one. It tries the new one for up to 20 s and saves it only if it connected, otherwise it goes back by itself and says why |
-| **`/livestream`** | The Livestream app: on/off and up to five cameras, each a name and an address |
+| **`/livestream`** | The Livestream app: on/off, how many cameras (one to ten), and for each a name and an address |
 | **`/radio`** | The Radio app: on/off, how many stations (one to ten), and for each a name and a stream address (2.47) |
 | **`/meshcore`** | The MeshCore app: on/off and which repeater it shows |
 | **`/podcast`** Podcast info | The new-episode notice: on/off, the podcast feed, and a test button |
@@ -422,7 +422,7 @@ Open Settings from the app menu; turn to choose, push to enter, *Back* to leave.
 | **Sound** | Radar sounds, Special alert, hourly chime and which one, Volume |
 | **Units** | Auto, metric or imperial for the weather apps |
 | **Range** | The flight tracker's range |
-| **Livestream** | The cameras' URLs (typed with the knob); their names are set in the browser |
+| **Livestream** | The cameras' URLs (typed with the knob) and *Add camera*; their names are set in the browser |
 | **MeshCore** | Where the node is set |
 | **Podcast notice** | On or off; the feed is set in the browser |
 | **WiFi** | Scan and join a network; remembers the last three and moves to the strongest in range |

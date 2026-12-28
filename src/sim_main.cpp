@@ -282,6 +282,11 @@ void host_wx_units_set(int) {}
 // Settings > Livestream. The simulator has no Livestream app; it only keeps the text, so
 // the entry page can be exercised.
 static char s_simLivestreamUrl[LIVECAM_MAX][LIVECAM_URL_MAX] = {};
+int host_livestream_slots() {
+    int n = 1;
+    for (int i = 0; i < LIVECAM_MAX; ++i) if (s_simLivestreamUrl[i][0]) n = i + 1;
+    return n;
+}
 void host_livestream_url_get(int i, char *out, size_t n) { snprintf(out, n, "%s", s_simLivestreamUrl[i]); }
 void host_livestream_name_get(int, char *out, size_t n) { if (n) out[0] = 0; }
 void host_livestream_set(int i, const char *, const char *url) { snprintf(s_simLivestreamUrl[i], LIVECAM_URL_MAX, "%s", url ? url : ""); }

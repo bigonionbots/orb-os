@@ -1192,10 +1192,11 @@ void  host_set_range_km(float km) { onRangeChange(km); }
 // The Livestream app's cameras, up to LIVECAM_MAX, each a name and a URL. Two front doors set
 // them, Settings > Livestream on the knob (the URL) and the /livestream web page (both), and
 // both come through host_livestream_set, so the trimming, the length limit, the NVS write and
-// the hand-over to the running app are the same whichever one was used. In PSRAM: a kilobyte
-// of internal RAM is more than this board has to give away.
+// the hand-over to the running app are the same whichever one was used. In PSRAM: two kilobytes
+// of internal RAM are more than this board has to give away.
 struct LsCam { char name[33]; char url[LIVECAM_URL_MAX]; };
 static LsCam *g_ls = nullptr;
+static int    g_lsSlots = 1;         // how many the owner chose on the web page
 static int    g_lsSel = 0;           // the camera on screen; one with a URL if there is any
 static bool   g_lsSelDirty = false;  // chosen with the knob, saved when the app is left
 
@@ -1342,6 +1343,20 @@ void host_livestream_set(int i, const char *name, const char *url) {
     diag::log("livestream %d set (%u chars)", i + 1, (unsigned)strlen(now.url));
 }
 
+// How many cameras the web page and Settings > Livestream list, 1..LIVECAM_MAX: the owner's
+// choice, never fewer than are filled.
+int host_livestream_slots() {
+    int n = g_lsSlots;
+    for (int i = 0; g_ls && i < LIVECAM_MAX; ++i) if (g_ls[i].url[0] && n < i + 1) n = i + 1;
+    return constrain(n, 1, LIVECAM_MAX);
+}
+void host_livestream_set_slots(int n) {
+    n = constrain(n, 1, LIVECAM_MAX);
+    if (n == g_lsSlots) return;
+    g_lsSlots = n;
+    Preferences p; p.begin("capsuleradar", false); p.putInt("lsCnt", n); p.end();
+}
+
 // Boot: the saved cameras. The first is secrets.h's LIVECAM_URL (usually "") until one was saved.
 static void load_livestreams() {
     g_ls = (LsCam *)heap_caps_calloc(LIVECAM_MAX, sizeof(LsCam), MALLOC_CAP_SPIRAM);
@@ -1357,6 +1372,7 @@ static void load_livestreams() {
         if (p.isKey(k))  p.getString(k, g_ls[i].name, sizeof(g_ls[i].name));
     }
     g_lsSel = p.getInt("lsSel", 0);
+    g_lsSlots = p.getInt("lsCnt", 1);
     p.end();
     if (g_lsSel < 0 || g_lsSel >= LIVECAM_MAX) g_lsSel = 0;
     const int f = ls_next(g_lsSel, +1);
@@ -3672,17 +3688,17 @@ static void handleLivestream() {
     bool bad = false;
     if (saved) {
         for (int i = 0; i < LIVECAM_MAX; ++i) {
-            char kn[4], ku[4];
-            snprintf(kn, sizeof(kn), "n%d", i);
-            snprintf(ku, sizeof(ku), "u%d", i);
-            String nm = g_web.arg(kn);
-            String u  = g_web.arg(ku); u.trim();
+            String nm, u;
+            if (!how_many_arg(i, nm, u)) continue;
             if (u.length() && !u.startsWith("http://")) bad = true;
             host_livestream_set(i, nm.c_str(), u.c_str());
         }
+        if (g_web.hasArg("c")) host_livestream_set_slots(g_web.arg("c").toInt());
     }
+    g_web.setContentLength(CONTENT_LENGTH_UNKNOWN);   // sent in parts, see send_part()
+    g_web.send(200, "text/html", "");
     String h;
-    h.reserve(6400);
+    h.reserve(3000);
     h += "<!doctype html><html><head><meta charset=utf-8>"
          "<meta name=viewport content='width=device-width,initial-scale=1'>"
          "<title>Livestream</title><style>" WEB_CSS "</style></head><body>";
@@ -3694,21 +3710,28 @@ static void handleLivestream() {
     if (saved && !bad) h += de ? "<p class=s>Gespeichert.</p>" : "<p class=s>Saved.</p>";
     if (bad) h += de ? "<p class=s>Gespeichert, aber eine Adresse funktioniert so nicht: sie muss mit http:// beginnen.</p>"
                      : "<p class=s>Saved, but one address will not work: it has to start with http://.</p>";
-    h += "<form method=post action=/livestream>";
+    h += "<form method=post action=/livestream autocomplete=off>";
+    const int slots = host_livestream_slots();
+    how_many_html(h, de ? "Wie viele Kameras?" : "How many cameras?", slots, LIVECAM_MAX);
     for (int i = 0; g_ls && i < LIVECAM_MAX; ++i) {
+        send_part(h);
         char row[160];
-        snprintf(row, sizeof(row), "<label>Stream %d<input name=n%d maxlength=32 value=\"", i + 1, i);
+        snprintf(row, sizeof(row), "<fieldset%s><label>Stream %d<input name=n%d maxlength=32 value=\"",
+                 i < slots ? "" : " hidden disabled", i + 1, i);
         h += row;
         html_escape_into(h, g_ls[i].name);
         snprintf(row, sizeof(row), "\" placeholder='%s'></label><label>%s<input name=u%d maxlength=%d value=\"",
                  de ? "Name, z. B. Garten" : "Name, e.g. Garden", de ? "Kamera-Adresse" : "Camera URL", i, LIVECAM_URL_MAX - 1);
         h += row;
         html_escape_into(h, g_ls[i].url);
-        h += "\" placeholder='http://192.168.1.10:1984/api/stream.mjpeg?src=camera'></label>";
+        h += "\" placeholder='http://192.168.1.10:1984/api/stream.mjpeg?src=camera'></label></fieldset>";
     }
     h += "<button type=submit>";
     h += de ? "Speichern" : "Save";
-    h += "</button></form><p><small>";
+    h += "</button></form>";
+    how_many_script(h);
+    send_part(h);
+    h += "<p><small>";
     h += de ? "Eine einfache http://-Adresse eines MJPEG-Streams oder JPEG-Schnappschusses, z. B. go2rtc mit "
               "/api/stream.mjpeg?src=NAME. Kleine Bilder (etwa 466x262, wenige KB). "
               "Am Orb w&auml;hlt Drehen in der App Livestream die Kamera. Leere Adresse l&ouml;scht sie."
@@ -3716,7 +3739,8 @@ static void handleLivestream() {
               "/api/stream.mjpeg?src=NAME. Keep frames small (about 466x262, a few KB each). "
               "On the Orb, turning the knob in the Livestream app chooses the camera. An empty address removes it.";
     h += "</small></p></body></html>";
-    g_web.send(200, "text/html", h);
+    send_part(h);
+    g_web.sendContent("", 0);    // ends the page
 }
 
 // http://theorb.local/radio: the Radio app's stations (2.47.0). One to ten, each a name and an
