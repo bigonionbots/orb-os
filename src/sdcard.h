@@ -8,4 +8,9 @@ namespace sdcard {
     bool begin();          // mounts at /sd; false if no card is present
     bool mounted();
     uint64_t sizeBytes();
+
+    // Is there internal RAM enough to open a file? newlib takes a lock for every stream from
+    // internal RAM only and restarts the chip when it cannot have one, so a caller that opens
+    // many files on somebody's press (the theme list) asks first and does without instead.
+    bool canOpen();
 }

@@ -1,6 +1,7 @@
 #include "sdcard.h"
 #include <Arduino.h>
 #include <SPI.h>
+#include <esp_heap_caps.h>
 #include <SD.h>
 
 // The Waveshare schematic's SD-CARD block labels the socket pins CMD/CLK/D0/D3 (generic
@@ -65,3 +66,11 @@ bool sdcard::begin() {
 
 bool sdcard::mounted() { return s_mounted; }
 uint64_t sdcard::sizeBytes() { return s_sizeBytes; }
+
+// The restart was logged with a largest block of 4 bytes. 2 KB is well clear of what one open
+// takes, and still under the 2-3 KB a busy Orb can be down to while working normally: a higher
+// bar would turn a healthy Orb away.
+static constexpr size_t OPEN_MIN_BLOCK = 2048;
+bool sdcard::canOpen() {
+    return heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >= OPEN_MIN_BLOCK;
+}

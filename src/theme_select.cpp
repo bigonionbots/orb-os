@@ -107,6 +107,13 @@ int listInstalled(char out[][MAX_SLUG_LEN]) {
     int n = 0;
 #ifdef ARDUINO
     if (!sdcard::mounted()) return 0;
+    // Short of internal RAM: a list that is empty or cut short, never a restart. No waiting for
+    // the memory to come back, because this runs on the UI thread; opening the page again
+    // reads the card again. Safe for every caller: a missing theme is only not offered.
+    if (!sdcard::canOpen()) {
+        Serial.println("[theme] too little internal RAM to read the theme list");
+        return 0;
+    }
     File dir = SD.open("/themes");
     if (!dir || !dir.isDirectory()) { if (dir) dir.close(); return 0; }
     File f = dir.openNextFile();
@@ -136,6 +143,10 @@ int listInstalled(char out[][MAX_SLUG_LEN]) {
             }
         }
         f.close();
+        if (!sdcard::canOpen()) {
+            Serial.printf("[theme] internal RAM ran short, theme list stops at %d\n", n);
+            break;
+        }
         f = dir.openNextFile();
     }
     dir.close();

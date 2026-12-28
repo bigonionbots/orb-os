@@ -9,6 +9,9 @@
 static inline int clamp_i(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 #include <string.h>
 #include <stdio.h>
+#ifdef ARDUINO
+#include "sdcard.h"   // canOpen(), before labelFor() opens a file
+#endif
 #if !defined(ESP_PLATFORM)
 // Desktop simulator: no Serial. This file logs exactly one line (a hand-written theme with
 // a second inverted zone), and that line is worth keeping in the sim too, so shim it the
@@ -1243,6 +1246,9 @@ void labelFor(const char *slug, char *out, size_t cap) {
     if (!out || !cap) return;
     snprintf(out, cap, "%s", (slug && slug[0]) ? slug : "");   // slug is the fallback label
     if (!slug || !slug[0]) return;
+#ifdef ARDUINO
+    if (!sdcard::canOpen()) return;   // the folder's name will do; see sdcard.h
+#endif
     JsonDocument doc;
     if (!read_style_json(slug, "theme.json", doc)) return;
     if (doc["name"].is<const char *>() && doc["name"].as<const char *>()[0])
