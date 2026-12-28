@@ -417,7 +417,7 @@ Open Settings from the app menu; turn to choose, push to enter, *Back* to leave.
 | Entry | What is in it |
 |---|---|
 | **Apps** | Every app on or off (2.45). An app that is off is not in the menu and rests: no downloads in the background, and with the Flight Tracker off no special alert. The Orb starts on the first app that is on, so with the Clock off it starts on the next one. One app always stays on |
-| **Display** | Screen timeout, Auto page (move to the next app after a quiet time), **Night mode** (off, by the clock, on) with **Night from / Night until** (push, turn to the hour, push), Brightness |
+| **Display** | Screen timeout, Auto page (move to the next app after a quiet time), **Night mode** (off, by the clock, on) with **Night from / Night until** (push, turn to the hour, push), Brightness, **Pixel shift** |
 | **Location** | Current location (from your internet address), Search city (type with the knob), Recent cities |
 | **Sound** | Radar sounds, Special alert, hourly chime and which one, Volume |
 | **Units** | Auto, metric or imperial for the weather apps |
@@ -430,6 +430,9 @@ Open Settings from the app menu; turn to choose, push to enter, *Back* to leave.
 | **Language** | English or Deutsch |
 | **Check for update** | Ask GitHub now |
 | **Reset** | Wipes WiFi and every setting and starts the WiFi setup again, for handing the Orb on |
+
+**Pixel shift** (Display, on by default): every three minutes the whole picture moves two pixels, never more
+than four from the centre, so the parts of a dial that never move wear the AMOLED evenly instead of burning in.
 
 **Night mode** (Display): while active the screen runs at half brightness and the Orb is silent, except for the alarm.
 *By the clock* runs from the first hour to the second, across midnight too; 22 to 07 is the

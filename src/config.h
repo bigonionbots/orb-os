@@ -311,6 +311,11 @@ static_assert(WX_RADAR_RANGE_KM <= WX_RADAR_FETCH_KM, "the weather map would cro
                                                           // web config; this is just the out-of-box value.
 #define BRIGHTNESS_IDLE     25             // dimmed after no touch for IDLE_DIM_MS
 #define IDLE_DIM_MS         3600000UL      // default: dim the screen after 1 hour idle (Settings > Display)
+// Burn-in protection (burnin_orbit.h): how long the picture stays at each of its 25 orbit
+// positions, so one lap takes 25x this. Three minutes is short against the hours it takes a
+// static edge to wear in, and long enough that the one full repaint per step is rare.
+// On by default; Settings > Display > Pixel shift turns it off (NVS key "orbit").
+#define BURNIN_ORBIT_STEP_MS 180000UL
 // Waking a dimmed screen by moving it. The accelerometer is read every 50 ms and the sum
 // of the three axis deltas between reads is compared with this, in LSB at ±2 g (16384
 // per g). 500 is about 30 mg: a knuckle on the desk, a hand on the arm, a mug set down

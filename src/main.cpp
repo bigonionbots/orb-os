@@ -47,6 +47,7 @@
 #include "theme_audio.h"   // sounds a theme brings with it: wind.pcm, chime.pcm
 #include "chime_library.h" // every chime on the device, from flash and from every theme
 #include "display.h"                  // M0: CO5300 + LVGL bring-up
+#include "burnin_orbit.h"             // burn-in protection: the pixel orbit
 #include "lv_psram_alloc.h"            // OrbLvPsramScope, for building Settings in PSRAM
 extern "C" { volatile int orb_lv_psram_scope = 0; }   // declared in lv_psram_alloc.h
 #include "imu_qmi8658.h"             // face-down sleep
@@ -941,6 +942,8 @@ static void loadSettings() {
     if (g_maxAc > ADSB_MAX_AIRCRAFT) g_maxAc = ADSB_MAX_AIRCRAFT;
     if (g_maxAc < 1)                 g_maxAc = 1;
     g_idleDimMs        = p.getUInt("idledim", IDLE_DIM_MS);
+    // Before display::begin() starts the orbit, so an Orb with it switched off never moves.
+    burnin::setEnabled(p.getBool("orbit", true));
     g_autoPageMin      = p.getUShort("autopage", 0);   // off unless somebody turned it on
     g_units            = p.getInt("units", 0);
     g_wxUnits          = p.getInt("wxUnits", 0);
@@ -1962,6 +1965,16 @@ void host_set_idle_ms(uint32_t ms) {
     Preferences p;
     p.begin("capsuleradar", false);
     p.putUInt("idledim", g_idleDimMs);
+    p.end();
+}
+
+// Pixel shift, the burn-in orbit (Settings > Display). On unless the owner turns it off.
+bool host_get_orbit() { return burnin::enabled(); }
+void host_set_orbit(bool on) {
+    burnin::setEnabled(on);
+    Preferences p;
+    p.begin("capsuleradar", false);
+    p.putBool("orbit", on);
     p.end();
 }
 
@@ -5395,6 +5408,24 @@ void setup() {
     g_web.on("/vol", handleVol);
     g_web.on("/alerts", handleAlerts);
     g_web.on("/idle", handleIdle);
+    // The burn-in orbit, for testing it on a real Orb without a three-minute wait. No arguments:
+    // where it is. on=0|1 switches it, live (add save=1 to keep it, the same as the Settings
+    // row). step=1 moves to the next position now.
+    g_web.on("/orbit", []{
+        if (g_web.hasArg("on")) {
+            const bool on = g_web.arg("on") != "0";
+            if (g_web.hasArg("save")) host_set_orbit(on);
+            else                      burnin::setEnabled(on);
+        }
+        if (g_web.hasArg("step")) burnin::step();
+        const burnin::Offset o = burnin::current();
+        char b[128];
+        snprintf(b, sizeof(b),
+                 "{\"on\":%s,\"x\":%d,\"y\":%d,\"position\":%d,\"positions\":%d,\"step_s\":%lu}",
+                 burnin::enabled() ? "true" : "false", o.x, o.y, burnin::position() + 1,
+                 burnin::kSteps, (unsigned long)(BURNIN_ORBIT_STEP_MS / 1000UL));
+        g_web.send(200, "application/json", b);
+    });
     g_web.on("/livestream", handleLivestream);   // the Livestream app's cameras
     g_web.on("/night", handleNight);             // night mode and its hours (2.43.0)
     g_web.on("/alarm", handleAlarm);             // the alarm clock (2.46.0)

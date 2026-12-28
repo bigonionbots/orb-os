@@ -4,6 +4,7 @@
 // DC1 rail, so it lights up without configuring the AXP2101 PMIC.
 // The actual UI is built by ui_boot_create() (shared with the native SDL sim).
 #include "display.h"
+#include "burnin_orbit.h"
 #include "config.h"
 #include "radar_view.h"
 #include "ui.h"
@@ -59,12 +60,37 @@ static int32_t    s_rotSinQ16 = 0;
 static lv_color_t *s_rotBuf = nullptr;       // PSRAM scratch for rotated output (see begin())
 static lv_color_t *s_frameBuf = nullptr;     // full logical framebuffer for arbitrary-angle sampling
 
-static void draw_block(int16_t x, int16_t y, lv_color_t *pixels, uint16_t w, uint16_t h) {
+// ---- burn-in orbit: every picture reaches the panel through draw_block() ----------------
+// The whole picture is moved by (s_ox, s_oy) on its way to the glass, for the reasons in
+// burnin_orbit.h. Straight, quarter-turned and arbitrary-angle frames all end here, so no
+// screen can be drawn in the wrong place by forgetting the orbit: none of them knows of it.
+// A new path that writes pixels to s_gfx directly would break that; send it through here.
+//
+// Always even (setOrbit() sees to it), so the CO5300's 2 px window alignment survives the
+// move. See rounder_cb.
+static int s_ox = 0, s_oy = 0;
+
+// writePixels swaps each host-order pixel on the way out, which is right for a buffer LVGL
+// has not already swapped.
 #if (LV_COLOR_16_SWAP != 0)
-    s_gfx->draw16bitBeRGBBitmap(x, y, (uint16_t *)pixels, w, h);
-#else
-    s_gfx->draw16bitRGBBitmap(x, y, (uint16_t *)pixels, w, h);
+#error "draw_block() pushes with writePixels; LV_COLOR_16_SWAP != 0 needs writeBytes there"
 #endif
+
+// Write a w x h block at LOGICAL (x, y): moved by the orbit and cut to the panel. One address
+// window, so rows that lost a pixel or two at the edge still go out as one transfer.
+static void draw_block(int16_t x, int16_t y, lv_color_t *pixels, uint16_t w, uint16_t h) {
+    burnin::Window win;
+    if (!burnin::place(x, y, w, h, s_ox, s_oy, SCREEN_W, SCREEN_H, win)) return;
+    lv_color_t *src = pixels + (size_t)win.skipY * w + win.skipX;
+    s_gfx->startWrite();
+    s_gfx->writeAddrWindow((int16_t)win.x, (int16_t)win.y, (uint16_t)win.w, (uint16_t)win.h);
+    if (win.w == w) {
+        s_bus->writePixels((uint16_t *)src, (uint32_t)win.w * win.h);
+    } else {
+        for (int r = 0; r < win.h; ++r)
+            s_bus->writePixels((uint16_t *)(src + (size_t)r * w), (uint32_t)win.w);
+    }
+    s_gfx->endWrite();
 }
 
 // Render the physical bounding box affected by a logical dirty rectangle. Sampling
@@ -322,6 +348,10 @@ bool begin() {
     s_disp_drv.draw_buf = &s_draw_buf;
     lv_disp_drv_register(&s_disp_drv);
 
+    // Burn-in protection: walk the picture round its orbit from here on. Whether it is on was
+    // already read from NVS (main.cpp loadSettings), so this starts in the right state.
+    burnin::begin(setOrbit, BURNIN_ORBIT_STEP_MS);
+
     // No touch indev is registered. Knob only. See the note above touch_read_cb's
     // former home, further up this file.
 
@@ -368,6 +398,26 @@ void setRotation(uint16_t degrees) {
     if (scr) lv_obj_invalidate(scr);   // full repaint in the new orientation
 }
 uint16_t rotation() { return s_rot; }
+
+void setOrbit(int ox, int oy) {
+    ox &= ~1;   // even, always: see rounder_cb. (-3 & ~1 is -4, still even.)
+    oy &= ~1;
+    if (ox == s_ox && oy == s_oy) return;
+    s_ox = ox;
+    s_oy = oy;
+    if (!s_gfx) return;
+    // Black out the strip the move uncovered, which nothing will write again, and repaint the
+    // rest at the new offset. Both layers: a full-screen notice hides the screen beneath it,
+    // and LVGL drops an invalidation of something hidden.
+    if (s_ox > 0) s_gfx->fillRect(0, 0, s_ox, SCREEN_H, RGB565_BLACK);
+    if (s_ox < 0) s_gfx->fillRect(SCREEN_W + s_ox, 0, -s_ox, SCREEN_H, RGB565_BLACK);
+    if (s_oy > 0) s_gfx->fillRect(0, 0, SCREEN_W, s_oy, RGB565_BLACK);
+    if (s_oy < 0) s_gfx->fillRect(0, SCREEN_H + s_oy, SCREEN_W, -s_oy, RGB565_BLACK);
+    if (lv_obj_t *scr = lv_scr_act()) lv_obj_invalidate(scr);
+    lv_obj_invalidate(lv_layer_top());
+    if (!s_logQuiet)
+        Serial.printf("[orbit] (%+d,%+d) position %d/%d\n", s_ox, s_oy, burnin::position() + 1, burnin::kSteps);
+}
 
 uint32_t inactiveMs() { return lv_disp_get_inactive_time(NULL); }
 void noteActivity() { lv_disp_trig_activity(NULL); }

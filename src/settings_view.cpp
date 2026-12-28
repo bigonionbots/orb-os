@@ -25,6 +25,8 @@ extern int  host_get_brightness();
 extern void host_set_brightness(int v, bool save);
 extern uint32_t host_get_idle_ms();
 extern void     host_set_idle_ms(uint32_t ms);
+extern bool     host_get_orbit();             // pixel shift (burn-in orbit), main.cpp
+extern void     host_set_orbit(bool on);
 extern int      host_get_auto_page_min();          // 0 = off
 extern void     host_set_auto_page_min(int minutes);
 extern int      host_get_night_mode();             // 0 off, 1 22-07, 2 always
@@ -176,7 +178,7 @@ namespace {
     // entry, which switches between installed designs, is the real one.
     // Night from / Night until (2.43.0): a push takes the row into editing, turning moves the
     // hour, a second push puts it down. Saved on every step, like the brightness.
-    enum { DSP_SCREEN = 0, DSP_AUTO, DSP_NIGHT, DSP_NFROM, DSP_NTO, DSP_BRIGHT, DSP_BACK, DSP_COUNT };
+    enum { DSP_SCREEN = 0, DSP_AUTO, DSP_NIGHT, DSP_NFROM, DSP_NTO, DSP_BRIGHT, DSP_SHIFT, DSP_BACK, DSP_COUNT };
     const uint32_t IDLE_MS[] = { 0, 28800000UL, 14400000UL, 7200000UL, 3600000UL, 1800000UL, 600000UL, 120000UL };
     const char *IDLE_LABELS[] = { "Always on", "8 hours", "4 hours", "2 hours", "1 hour", "30 min", "10 min", "2 min" };
     const char *IDLE_LABELS_DE[] = { "Immer an", "8 Std.", "4 Std.", "2 Std.", "1 Std.", "30 Min.", "10 Min.", "2 Min." };
@@ -839,6 +841,8 @@ namespace {
             lv_label_set_text(s_dspItems[row], b);
         }
         lv_label_set_text(s_dspItems[DSP_BRIGHT], tr("Brightness", "Helligkeit"));
+        snprintf(b, sizeof(b), tr("Pixel shift   %s", "Pixelversatz   %s"), host_get_orbit() ? tr("ON", "AN") : tr("OFF", "AUS"));
+        lv_label_set_text(s_dspItems[DSP_SHIFT], b);
         lv_label_set_text(s_dspItems[DSP_BACK], tr("Back", "Zurück"));
         wheel_layout(s_dspItems, DSP_COUNT, s_dspSel, s_dspHl);
     }
@@ -1856,6 +1860,9 @@ void settingsview::onPress() {
         } else if (s_dspSel == DSP_BRIGHT) {
             s_bri = host_get_brightness();
             show_page(MODE_BRIGHT);
+        } else if (s_dspSel == DSP_SHIFT) {             // burn-in protection on or off
+            host_set_orbit(!host_get_orbit());
+            refresh_display();
         } else {                                        // Back -> exit Settings to the app switcher
             app_shell::setCaptured(false);
             app_shell::openSwitcher();
