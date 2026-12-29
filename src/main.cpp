@@ -512,6 +512,11 @@ static void adsb_task(void*) {
             lastPoll = 0;                         // poll immediately at the new radius
         }
         geocode_service();                        // a city search from Settings, if one waits
+#if LIVECAM_ENABLED
+        // An https:// camera on screen: one picture when it is due. First, because somebody is
+        // looking at it.
+        if (livecamview::netDue()) { net_stage("camera"); livecamview::serviceNet(); }
+#endif
         // A station playing has the network to itself: its TLS session holds the internal RAM
         // every other fetch would need, and the Radio app says the rest waits (radio.h). This
         // task reads the stream itself, on its own stack, which costs no internal RAM extra.
@@ -3692,7 +3697,7 @@ static void handleLivestream() {
         for (int i = 0; i < LIVECAM_MAX; ++i) {
             String nm, u;
             if (!how_many_arg(i, nm, u)) continue;
-            if (u.length() && !u.startsWith("http://")) bad = true;
+            if (u.length() && !u.startsWith("http://") && !u.startsWith("https://")) bad = true;
             host_livestream_set(i, nm.c_str(), u.c_str());
         }
         if (g_web.hasArg("c")) host_livestream_set_slots(g_web.arg("c").toInt());
@@ -3710,8 +3715,8 @@ static void handleLivestream() {
 #endif
     h += "<h2>Livestream</h2>";
     if (saved && !bad) h += de ? "<p class=s>Gespeichert.</p>" : "<p class=s>Saved.</p>";
-    if (bad) h += de ? "<p class=s>Gespeichert, aber eine Adresse funktioniert so nicht: sie muss mit http:// beginnen.</p>"
-                     : "<p class=s>Saved, but one address will not work: it has to start with http://.</p>";
+    if (bad) h += de ? "<p class=s>Gespeichert, aber eine Adresse funktioniert so nicht: sie muss mit http:// oder https:// beginnen.</p>"
+                     : "<p class=s>Saved, but one address will not work: it has to start with http:// or https://.</p>";
     h += "<form method=post action=/livestream autocomplete=off>";
     const int slots = host_livestream_slots();
     how_many_html(h, de ? "Wie viele Kameras?" : "How many cameras?", slots, LIVECAM_MAX);
@@ -3736,9 +3741,11 @@ static void handleLivestream() {
     h += "<p><small>";
     h += de ? "Eine einfache http://-Adresse eines MJPEG-Streams oder JPEG-Schnappschusses, z. B. go2rtc mit "
               "/api/stream.mjpeg?src=NAME. Kleine Bilder (etwa 466x262, wenige KB). "
+              "Bei https:// geht nur ein einzelnes Bild (JPEG), alle 10 Sekunden ein neues, z. B. eine Verkehrskamera. "
               "Am Orb w&auml;hlt Drehen in der App Livestream die Kamera. Leere Adresse l&ouml;scht sie."
             : "A plain http:// MJPEG stream or JPEG snapshot URL, e.g. go2rtc's "
               "/api/stream.mjpeg?src=NAME. Keep frames small (about 466x262, a few KB each). "
+              "An https:// address has to be a single picture (JPEG), fetched every 10 seconds, such as a traffic camera. "
               "On the Orb, turning the knob in the Livestream app chooses the camera. An empty address removes it.";
     h += "</small></p></body></html>";
     send_part(h);

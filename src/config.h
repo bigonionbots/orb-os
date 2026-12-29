@@ -189,6 +189,12 @@
 #define LIVECAM_STALE_MS    4000         // keep the last picture up, without a message, this long
 #define LIVECAM_RETRY_MS    2000         // pause before reconnecting after a failure
 #define LIVECAM_SNAPSHOT_MS 50           // pause between snapshot fetches (go2rtc already waits for the next frame)
+// An https:// camera is usually somebody's public server, and each picture costs it and the Orb
+// a TLS handshake, so it is asked at a walking pace. Traffic cameras make a new picture about
+// this often anyway.
+#define LIVECAM_HTTPS_MS       10000     // from one picture to the next; do not lower it
+#define LIVECAM_HTTPS_RETRY_MS 5000      // after a failure
+#define LIVECAM_HTTPS_STALE_MS 35000     // three pictures missed before the last one counts as old
 #define LIVECAM_TICK_MS     40           // how often the screen looks for a new frame
 
 // ---------- Home location ----------

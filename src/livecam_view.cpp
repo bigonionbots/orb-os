@@ -17,6 +17,12 @@
 // neither the newest finished frame nor the one being decoded, so neither side ever waits
 // for the other; a slow decode only means some frames are skipped.
 //
+// An https:// URL is the exception to "stream_task owns the socket". A TLS handshake needs far
+// more stack than that task's 4 KB, and a bigger one would cost internal RAM for good, so the
+// network task, which has the stack and does everybody else's TLS, fetches those: one picture,
+// then its other work, then the next (serviceNet). Pictures only: an endless MJPEG stream would
+// keep that task from everything else, so over https it is refused.
+//
 // Frames must be baseline JPEG: TJpgDec cannot do progressive, and ffmpeg's mjpeg encoder
 // only produces baseline. Any size works: the picture is zoomed to fill the round screen
 // and what overhangs is cut off (see prepare_for). The best source is one already 466 wide
@@ -32,9 +38,11 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <TJpg_Decoder.h>
 #include <esp_heap_caps.h>
 #include "diag_log.h"
+#include "net_fetch.h"     // NetTlsPermit
 #include "plate_sprite.h"
 #include "theme_style.h"
 
@@ -51,6 +59,7 @@ namespace {
         ERR_SNAPSHOT    = -6,   // single image with no length, too large, or cut short
         ERR_STREAM_LOST = -7,   // no complete frame for LIVECAM_READ_MS
         ERR_NO_LENGTH   = -8,   // a stream part without Content-Length (not supported)
+        ERR_TLS_STREAM  = -9,   // an MJPEG stream over https: pictures only there
         ERR_NO_PSRAM    = -10,
         ERR_NO_TASK     = -11,  // the stream task could not be created at boot
     };
@@ -63,8 +72,10 @@ namespace {
     char              s_host[64];
     uint16_t          s_port  = 80;
     char              s_path[LIVECAM_URL_MAX];
+    bool              s_tls = false;             // https: the network task's; changes under s_mux
     char              s_urlNext[LIVECAM_URL_MAX];
     volatile bool     s_urlChanged = false;
+    volatile bool     s_slowPics   = false;      // the newest URL is https: a picture every 10 s
     volatile UrlState s_urlState   = URL_NONE;   // of the newest URL; read by the LVGL side
 
     lv_obj_t   *s_screen = nullptr;
@@ -82,6 +93,8 @@ namespace {
     int            s_ready     = -1;      // newest complete frame, not yet taken
     int            s_busy      = -1;      // frame the LVGL side is decoding right now
     volatile bool  s_stop      = true;
+    volatile bool  s_netBusy   = false;   // the network task is using the URL and the buffers
+    volatile uint32_t s_netNext = 0;      // millis() of its next picture
     volatile State s_state     = ST_IDLE;
     volatile int   s_lastErr   = 0;
     volatile uint32_t s_lastFrameMs = 0;  // millis() of the last frame the task finished reading
@@ -96,18 +109,19 @@ namespace {
     int      s_shownErr = 0;
     UrlState s_shownUrl = URL_NONE;
 
-    // Split "http://host[:port][/path]". Returns false, and leaves the outputs alone, for
-    // anything else (https included: there is no TLS here).
-    bool parse_url(const char *url, char (&host)[64], uint16_t &port, char (&path)[LIVECAM_URL_MAX]) {
-        if (strncmp(url, "http://", 7) != 0) return false;
-        const char *p       = url + 7;
+    // Split "http[s]://host[:port][/path]". Returns false, and leaves the outputs alone, for
+    // anything else.
+    bool parse_url(const char *url, char (&host)[64], uint16_t &port, char (&path)[LIVECAM_URL_MAX], bool &tls) {
+        const bool sec = strncmp(url, "https://", 8) == 0;
+        if (!sec && strncmp(url, "http://", 7) != 0) return false;
+        const char *p       = url + (sec ? 8 : 7);
         const char *slash   = strchr(p, '/');
         const char *hostEnd = slash ? slash : p + strlen(p);
         const char *colon   = (const char *)memchr(p, ':', hostEnd - p);
         const char *nameEnd = colon ? colon : hostEnd;
         const size_t hn = (size_t)(nameEnd - p);
         if (hn == 0 || hn >= sizeof(host)) return false;
-        const long pn = colon ? atol(colon + 1) : 80;
+        const long pn = colon ? atol(colon + 1) : sec ? 443 : 80;
         if (pn <= 0 || pn > 65535) return false;
         const char *rest = slash ? slash : "/";
         if (strlen(rest) >= sizeof(path)) return false;
@@ -115,13 +129,15 @@ namespace {
         host[hn] = 0;
         port = (uint16_t)pn;
         strcpy(path, rest);
+        tls = sec;
         return true;
     }
 
-    UrlState classify(const char *url) {
+    UrlState classify(const char *url, bool &tls) {
+        tls = false;
         if (!url || !url[0]) return URL_NONE;
         char h[64]; uint16_t pt; char pa[LIVECAM_URL_MAX];
-        return parse_url(url, h, pt, pa) ? URL_OK : URL_BAD;
+        return parse_url(url, h, pt, pa, tls) ? URL_OK : URL_BAD;
     }
 
     // I/O gives up as soon as the app is left OR a new URL is waiting.
@@ -130,12 +146,21 @@ namespace {
     // Task side: take a parked URL, if there is one. Returns true if it changed.
     bool take_new_url() {
         if (!s_urlChanged) return false;
+        // The network task may be fetching from the old URL. It gives up because s_urlChanged is
+        // set, and that also keeps it from starting again until s_tls says the new one is its.
+        while (s_netBusy) vTaskDelay(pdMS_TO_TICKS(5));
         char next[LIVECAM_URL_MAX];
         portENTER_CRITICAL(&s_mux);
         memcpy(next, s_urlNext, sizeof(next));
         s_urlChanged = false;
+        s_tls = false;
         portEXIT_CRITICAL(&s_mux);
-        if (!parse_url(next, s_host, s_port, s_path)) s_host[0] = 0;
+        bool tls = false;
+        if (!parse_url(next, s_host, s_port, s_path, tls)) s_host[0] = 0;
+        portENTER_CRITICAL(&s_mux);
+        s_netNext = millis();
+        s_tls = tls;
+        portEXIT_CRITICAL(&s_mux);
         return true;
     }
 
@@ -237,24 +262,35 @@ namespace {
     // proven; the Orb's TCP receive window is about 5.7 KB, which the first stream's frames
     // just exceeded. Keep frames small. go2rtc's frame.jpeg is no better on its own: with
     // no other viewer it restarts ffmpeg per request and took 1.3 s a frame.
-    bool run_request(WiFiClient &c) {
+    //
+    // `tls` is the same client when the URL is https, or null: connect() is not virtual, so the
+    // secure one has to be called by its own type.
+    bool run_request(WiFiClient &c, WiFiClientSecure *tls = nullptr) {
         if (WiFi.status() != WL_CONNECTED) { c.stop(); fail(ERR_NO_WIFI); return false; }
         const bool fresh = !c.connected();
         if (fresh) {
             c.stop();
             s_connFrames = 0;
             s_connStart  = millis();
-            if (!c.connect(s_host, s_port, LIVECAM_CONNECT_MS)) { fail(ERR_CONNECT); return false; }
+            if (!(tls ? tls->connect(s_host, s_port, LIVECAM_CONNECT_MS) : c.connect(s_host, s_port, LIVECAM_CONNECT_MS))) {
+                if (tls) {
+                    char why[100] = ""; const int e = tls->lastError(why, sizeof(why));
+                    Serial.printf("[livecam] TLS error %d: %s\n", e, why);
+                }
+                fail(ERR_CONNECT); return false;
+            }
         }
 
-        char req[320];
+        char port[8] = "";      // named only when it is not the scheme's own
+        if (s_port != (tls ? 443 : 80)) snprintf(port, sizeof(port), ":%u", (unsigned)s_port);
+        char req[400];
         const int n = snprintf(req, sizeof(req),
             "GET %s HTTP/1.1\r\n"
-            "Host: %s:%u\r\n"
+            "Host: %s%s\r\n"
             "User-Agent: %s\r\n"
             "Accept: multipart/x-mixed-replace, image/jpeg\r\n"
-            "Connection: keep-alive\r\n\r\n",
-            s_path, s_host, (unsigned)s_port, ORB_USER_AGENT);
+            "Connection: %s\r\n\r\n",
+            s_path, s_host, port, ORB_USER_AGENT, tls ? "close" : "keep-alive");
         if (n <= 0 || n >= (int)sizeof(req) || c.write((const uint8_t *)req, (size_t)n) != (size_t)n) {
             c.stop();
             if (!fresh) return run_request(c);   // the server had closed the idle socket
@@ -297,6 +333,8 @@ namespace {
             publish(w, (uint32_t)bodyLen);
             return true;
         }
+
+        if (tls) { c.stop(); fail(ERR_TLS_STREAM); return false; }   // would never return
 
         // A stream: parts of "--boundary / headers / blank line / JPEG", for ever. Only the
         // part's Content-Length matters; the boundary line and the blank line after each
@@ -347,6 +385,7 @@ namespace {
             s_ready = -1;
             portEXIT_CRITICAL(&s_mux);
 
+            s_netNext = millis();            // a visit starts with a picture, not with a wait
             WiFiClient c;
             while (!s_stop) {
                 if (take_new_url()) {
@@ -357,6 +396,7 @@ namespace {
                     else           Serial.println("[livecam] URL is now none (empty or not http://)");
                 }
                 if (!s_host[0]) { pause_ms(500); continue; }   // no usable URL: wait for one
+                if (s_tls)      { pause_ms(500); continue; }   // the network task's: serviceNet()
                 const bool snapshot = run_request(c);
                 pause_ms(snapshot                      ? LIVECAM_SNAPSHOT_MS
                        : s_lastErr == ERR_STREAM_LOST ? LIVECAM_STALL_RETRY_MS
@@ -377,7 +417,7 @@ namespace {
         portEXIT_CRITICAL(&s_mux);
         for (;;) {
             portENTER_CRITICAL(&s_mux);
-            const bool busy = s_busy >= 0;
+            const bool busy = s_busy >= 0 || s_netBusy;   // the network task may hold one too
             portEXIT_CRITICAL(&s_mux);
             if (!busy) break;
             vTaskDelay(pdMS_TO_TICKS(5));
@@ -538,10 +578,11 @@ namespace {
         // Where to set it is on the screen itself: the person looking at this has no reason
         // to have read a README.
         if (us == URL_NONE)         snprintf(t, sizeof(t), tr("NO STREAM SET\n\nSettings > Livestream\nor theorb.local/livestream", "KEIN STREAM GESETZT\n\nEinstellungen > Livestream\noder theorb.local/livestream"));
-        else if (us == URL_BAD)     snprintf(t, sizeof(t), tr("THE STREAM URL MUST\nSTART WITH http://\n\nSettings > Livestream", "DIE STREAM-URL MUSS\nMIT http:// BEGINNEN\n\nEinstellungen > Livestream"));
+        else if (us == URL_BAD)     snprintf(t, sizeof(t), tr("THE STREAM URL MUST\nSTART WITH http:// OR https://\n\nSettings > Livestream", "DIE STREAM-URL MUSS\nMIT http:// ODER https:// BEGINNEN\n\nEinstellungen > Livestream"));
         else if (st != ST_ERROR)    snprintf(t, sizeof(t), tr("CONNECTING...", "VERBINDE..."));
         else if (err >= 100)        snprintf(t, sizeof(t), tr("NO SIGNAL\nHTTP %d", "KEIN SIGNAL\nHTTP %d"), err);
         else if (err == ERR_NO_WIFI) snprintf(t, sizeof(t), tr("NO SIGNAL\nno WiFi", "KEIN SIGNAL\nkein WLAN"));
+        else if (err == ERR_TLS_STREAM) snprintf(t, sizeof(t), tr("A STREAM NEEDS http://\nhttps:// only for pictures", "EIN STREAM BRAUCHT http://\nhttps:// nur für Bilder"));
         else                        snprintf(t, sizeof(t), tr("NO SIGNAL\nretrying (%d)", "KEIN SIGNAL\nneuer Versuch (%d)"), err);
         lv_label_set_text(s_msg, t);
         lv_obj_clear_flag(s_msg, LV_OBJ_FLAG_HIDDEN);
@@ -552,7 +593,7 @@ namespace {
 
         const UrlState us   = s_urlState;
         const uint32_t last = s_lastFrameMs;
-        const bool recent = us == URL_OK && last && (millis() - last) < LIVECAM_STALE_MS;
+        const bool recent = us == URL_OK && last && (millis() - last) < (s_slowPics ? LIVECAM_HTTPS_STALE_MS : LIVECAM_STALE_MS);
         // A stream that has stalled past LIVECAM_STALE_MS without failing yet reads as
         // connecting, which is what it is doing.
         State st = us != URL_OK ? ST_ERROR : (recent ? ST_LIVE : s_state);
@@ -597,6 +638,37 @@ namespace {
 
 } // namespace
 
+bool livecamview::netDue() {
+    return s_tls && !s_stop && !s_urlChanged && s_jpg[0] && (int32_t)(millis() - s_netNext) >= 0;
+}
+
+void livecamview::serviceNet() {
+    // Taken under the lock: from here on stream_task neither changes the URL nor frees a buffer
+    // until s_netBusy is given back, and leaving the app or another camera ends the I/O early.
+    portENTER_CRITICAL(&s_mux);
+    const bool mine = netDue();
+    if (mine) s_netBusy = true;
+    portEXIT_CRITICAL(&s_mux);
+    if (!mine) return;
+
+    const uint32_t t0 = millis();
+    bool ok;
+    {
+        NetTlsPermit permit;
+        WiFiClientSecure c;
+        c.setInsecure();              // no root store on a hobby device, as everywhere else on it
+        c.setHandshakeTimeout(10);
+        ok = run_request(c, &c);
+        c.stop();
+    }
+    s_netNext = ok ? t0 + LIVECAM_HTTPS_MS : millis() + LIVECAM_HTTPS_RETRY_MS;
+    if (ok) Serial.printf("[livecam] https picture in %u ms, internal free=%u largest=%u, stack left %u\n",
+                          (unsigned)(millis() - t0), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                          (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                          (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+    s_netBusy = false;
+}
+
 void livecamview::setStream(const char *url, const char *label) {
     if (!url) url = "";
     portENTER_CRITICAL(&s_mux);
@@ -605,7 +677,9 @@ void livecamview::setStream(const char *url, const char *label) {
     s_urlChanged = true;
     s_ready = -1;        // a frame waiting to be drawn is the old camera's
     portEXIT_CRITICAL(&s_mux);
-    s_urlState = classify(url);
+    bool tls;
+    s_urlState = classify(url, tls);
+    s_slowPics = tls;
     s_lastFrameMs = 0;   // the picture on screen belongs to the old URL
     s_lastErr = 0;       // and so does the error
     s_state = ST_CONNECTING;

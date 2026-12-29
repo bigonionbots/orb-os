@@ -186,7 +186,8 @@ repeaters on their own, so yours needs no registration. Requests run every 12 ho
 ### 📹 Livestream
 
 A network camera full screen, from a plain-HTTP MJPEG stream or JPEG snapshot URL (for example
-go2rtc's `/api/stream.mjpeg?src=NAME`), inside the theme's frame. **Off on a new Orb:** switch it
+go2rtc's `/api/stream.mjpeg?src=NAME`), or an `https://` picture such as a traffic camera's, renewed every
+10 seconds, inside the theme's frame. **Off on a new Orb:** switch it
 on under Settings → Apps and set the address at `http://theorb.local/livestream`, which has the switch too.
 **One to ten cameras**, each a name and an address; the page asks how many you want. Turn the knob to go from one to the next.
 Only the one on screen is connected, and the Orb comes back to the last one chosen.
@@ -556,11 +557,15 @@ renaming it would make every existing Orb look factory reset.
 
 Nothing about a camera is compiled into the firmware, so a fork can be public without publishing
 anybody's camera address. Set the URL at `http://theorb.local/livestream`, or on the Orb under
-Settings → Livestream (choose one of five, then turn to a character, push to add it; `DEL`, `OK`, `Back`). It is used at
+Settings → Livestream (choose one, then turn to a character, push to add it; `DEL`, `OK`, `Back`). It is used at
 once; an empty URL clears it.
 
-- `http://` only; there is no TLS on this path.
-- An MJPEG stream (`multipart/x-mixed-replace`) whose parts carry `Content-Length`, or a URL that
+- `https://` for single pictures only: the Orb fetches one every 10 seconds while the camera is on screen, which
+  is kind to a public site and about as often as traffic cameras renew theirs. The server's certificate is not
+  checked, so do not put a password in such an address. Example: `https://www.511la.org/map/Cctv/1`.
+- Not HLS (`.m3u8`): that is H.264 video, which the Orb cannot decode. Look for the camera's still picture, or
+  convert the stream to MJPEG with go2rtc as below.
+- Over `http://`: an MJPEG stream (`multipart/x-mixed-replace`) whose parts carry `Content-Length`, or a URL that
   returns a single baseline JPEG.
 - **Small frames.** 640×360 frames of about 6 KB stalled every few seconds, while 466×262 frames of
   about 3.7 KB at 3 fps ran cleanly. With [go2rtc](https://github.com/AlexxIT/go2rtc):
