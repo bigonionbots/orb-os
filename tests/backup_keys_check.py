@@ -11,6 +11,7 @@ import sys
 
 LEFT_OUT = {
     "needsWifiSetup": "state of the setup, not a setting",
+    "wifiPhone": "one restart into the phone setup, not a setting",
     "wifiBakSsid": "WiFi", "wifiBakPass": "WiFi password",
     "themeMigV2": "one-time migration",
     "wxZoom2": "no longer read",

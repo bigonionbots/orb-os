@@ -70,6 +70,8 @@ extern void host_wifi_restore_saved();   // put the previous network back after 
 extern int  host_wifi_connect_status();
 extern const char *host_wifi_failure_text();   // why the last join failed, in a few words
 extern void host_wifi_connected_reboot();
+extern bool host_wifi_phone_ready();     // "The Orb Setup" is up, so a phone can join it
+extern void host_wifi_phone_restart();   // restart with it up (an Orb with saved networks starts without)
 extern void host_wifi_settings_hold();  // keeps the network task's own search out of the way
 extern void host_factory_reset();          // wipes WiFi + all saved settings, reboots
 extern bool host_wx_is_imperial();         // resolved (mode + Auto-detected location) weather units
@@ -607,6 +609,9 @@ namespace {
     lv_obj_t *s_wifiHl        = nullptr;    // highlight bar
     lv_obj_t *s_wifiRows[WIFI_VISIBLE] = { nullptr };
     lv_obj_t *s_wifiListHint  = nullptr;
+    bool      s_wifiRescue = false;         // openWifiRescue(): saved networks exist, none is here
+    uint32_t  s_rescueInputMs = 0;          // last knob input, so an abandoned list goes back
+    constexpr uint32_t RESCUE_IDLE_MS = 300000UL;
     bool      s_firstBootPrompt = false;    // set by openWifiSetupPrompt(); swaps the WiFi list's hint text
     lv_obj_t *s_wifiPassPage  = nullptr;    // password: text line + character strip
     lv_obj_t *s_wifiPassTitle = nullptr;
@@ -1567,6 +1572,14 @@ namespace {
         // pages, by any route, lets it go again within three seconds.
         if (s_mode == MODE_WIFI_LIST || s_mode == MODE_WIFI_PASSWORD || s_mode == MODE_WIFI_STATUS)
             host_wifi_settings_hold();
+        // A list or a half-typed password left open holds off the search for the saved networks.
+        // Brushed open by accident on the rescue screen, that would keep the Orb offline for ever.
+        if (s_wifiRescue && !s_wifiConnecting && lv_tick_get() - s_rescueInputMs > RESCUE_IDLE_MS &&
+            (s_mode == MODE_WIFI_LIST || s_mode == MODE_WIFI_PASSWORD || s_mode == MODE_WIFI_STATUS)) {
+            s_fbSel = FB_ONDEVICE;
+            show_page(MODE_FIRSTBOOT);
+            return;
+        }
         if (s_mode == MODE_UPDATE) { refresh_update_menu(); return; }   // a check running shows its answer
         if (s_mode == MODE_INFO)   { refresh_info(); return; }          // a reconnect shows its new address
         if (s_mode == MODE_WIFI_LIST && s_wifiScanning) {
@@ -1605,7 +1618,7 @@ namespace {
                 // owner exactly where they started. See host_wifi_connect() in main.cpp.
                 host_wifi_commit_credentials(s_wifiSelSsid, s_pass);
                 lv_label_set_text(s_wifiStatusLbl, tr("Connected!", "Verbunden!"));
-                if (s_firstBootPrompt) {
+                if (s_firstBootPrompt && !s_wifiRescue) {   // a rescued Orb keeps its place
                     // First-time setup (fresh out of the box, or right after a Reset):
                     // auto-detect location from the IP instead of making them go set it
                     // manually. host_locate_current() reboots on success and never
@@ -1634,6 +1647,7 @@ namespace {
 }
 
 void settingsview::onTurn(int delta) {
+    s_rescueInputMs = lv_tick_get();
     const int step = (delta > 0) ? 1 : -1;
     if (s_mode == MODE_MENU) {
         s_sel = (s_sel + step < 0) ? 0 : (s_sel + step >= ITEM_COUNT ? ITEM_COUNT - 1 : s_sel + step);
@@ -1853,6 +1867,7 @@ void settingsview::onEnterInfo() {
 }
 
 void settingsview::onPress() {
+    s_rescueInputMs = lv_tick_get();
     if (s_mode == MODE_FIRSTBOOT) {
         if (s_fbSel == FB_ONDEVICE) {
             // Straight into the scan/pick/type flow that has existed in this file all
@@ -1860,6 +1875,12 @@ void settingsview::onPress() {
             s_firstBootPrompt = true;
             start_wifi_scan();
             show_page(MODE_WIFI_LIST);
+        } else if (s_wifiRescue && !host_wifi_phone_ready()) {
+            lv_label_set_text(s_wifiStatusLbl, tr("Getting ready for\nyour phone...", "Bereite Einrichtung\nmit dem Handy vor..."));
+            lv_label_set_text(s_wifiStatusHint, tr("restarting...", "starte neu..."));
+            show_page(MODE_WIFI_STATUS);
+            lv_refr_now(NULL);
+            host_wifi_phone_restart();
         } else {
             show_page(MODE_FIRSTBOOT_PHONE);
         }
@@ -3216,9 +3237,23 @@ void settingsview::openWifiSetupPrompt() {
     //
     // s_firstBootPrompt is set when the on-device row is taken rather than here, because it
     // is what swaps the WiFi list's hint text and the list is no longer where this lands.
+    s_wifiRescue = false;
     s_sel   = ITEM_WIFI;
     s_fbSel = FB_ONDEVICE;
     show_page(MODE_FIRSTBOOT);
+}
+
+void settingsview::openWifiRescue(bool phonePage) {
+    openWifiSetupPrompt();
+    s_wifiRescue = true;
+    s_rescueInputMs = lv_tick_get();
+    if (phonePage) show_page(MODE_FIRSTBOOT_PHONE);
+}
+
+bool settingsview::closeWifiRescue() {
+    if (!s_wifiRescue || s_mode != MODE_FIRSTBOOT) return false;
+    s_wifiRescue = false;
+    return true;
 }
 
 // Called once from main.cpp's setup() right after a Launch Kit push leaves a

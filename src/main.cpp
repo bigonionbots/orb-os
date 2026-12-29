@@ -37,7 +37,8 @@
 #include "theme_style.h"   // per-theme app roster (theme_style::apps())
 #include "clock_wind.h"    // the clock's virtual mainspring, THEME_CAPS 37
 #include "wind_notice.h"   // ...and the panel that asks for it
-#include "podcast.h"       // a new episode of the chosen podcast, on the glass until answered
+#include "podcast.h"
+#include "knob_help.h"       // a new episode of the chosen podcast, on the glass until answered
 #include "settings_backup.h"
 #include "radio.h"         // internet radio (2.47.0): stations from theorb.local/radio
 #include "radio_view.h"
@@ -464,7 +465,9 @@ static void adsb_task(void*) {
             g_wifiScanPausedAuto = false;
             WiFi.setAutoReconnect(true);
         }
-        if (!conn && (int32_t)(millis() - g_wifiScanHoldUntil) >= 0) {   // not while a scan runs
+        // Nor while "The Orb Setup" is up: the search takes the one radio off its channel, and
+        // the phone somebody is setting the Orb up with loses the page.
+        if (!conn && !g_wm.getConfigPortalActive() && (int32_t)(millis() - g_wifiScanHoldUntil) >= 0) {   // not while a scan runs
             static uint32_t s_wifiRetryAt = 0;
             if (millis() - s_wifiRetryAt > 20000UL) {
                 s_wifiRetryAt = millis();
@@ -2799,6 +2802,73 @@ void host_wifi_connected_reboot() {
     p.putBool("needsWifiSetup", false);
     p.end();
     g_rebootAtMs = millis() + 1500;
+}
+
+// ------------------------ an Orb whose networks are not here ------------------------
+//
+// With a network stored the setup never opened by itself, on purpose (see setup(): a slow
+// router must not cost an Orb its WiFi). So an Orb taken to another house said "No WiFi" for
+// ever, to somebody who had never heard of Settings > WiFi. Now it asks, once per start, after
+// WIFI_RESCUE_AFTER_MS without ever having had a link. The search for the saved networks runs
+// on behind the question, and finding one takes the question down.
+//
+// The phone's way in needs the access point and its own web server on port 80, which the web
+// interface already has by then, so it is a restart into the first-boot path (setup() reads
+// "wifiPhone" once and clears it). Nobody using it for a while restarts the Orb as usual.
+static bool g_wifiHadNetwork = false;   // a network was stored when this boot began
+static bool g_wifiPhoneBoot  = false;   // this boot was asked for by host_wifi_phone_restart()
+
+bool host_wifi_phone_ready() { return g_wm.getConfigPortalActive(); }
+void host_wifi_phone_restart() {
+    Preferences p;
+    p.begin("capsuleradar", false);
+    p.putBool("wifiPhone", true);
+    p.end();
+    diag::log("wifi: restarting into the phone setup");
+    g_rebootAtMs = millis() + 1500;
+}
+
+static void wifi_rescue_tick() {
+    static uint32_t lastMs = 0;
+    static bool     done = false;       // had a link, or has asked: not again this boot
+    static bool     up = false;         // the question is on screen
+    static int      cameFrom = 0;
+    const uint32_t now = millis();
+    if (now - lastMs < 1000UL) return;
+    lastMs = now;
+    const bool conn = WiFi.status() == WL_CONNECTED;
+
+    if (g_wifiPhoneBoot && g_wm.getConfigPortalActive()) {
+        // A phone on the access point is somebody typing, so it gets three times as long.
+        const uint32_t limit = WIFI_PHONE_IDLE_MS * (WiFi.softAPgetStationNum() ? 3 : 1);
+        if (!g_rebootAtMs && now - g_lastHandMs > limit && now > limit) {
+            diag::log("wifi: phone setup not used, restarting");
+            g_rebootAtMs = now + 500;
+        }
+        return;
+    }
+    if (up && conn) {
+        up = false;
+        if (app_shell::onSettings() && !app_shell::browsing() && settingsview::closeWifiRescue()) {
+            diag::log("wifi: back, setup closed");
+            app_shell::setCaptured(false);
+            app_shell::selectApp(cameFrom);
+        }
+        return;
+    }
+    if (conn) done = true;
+    if (done || !g_wifiHadNetwork || now < WIFI_RESCUE_AFTER_MS) return;
+    // Never over something in use; it asks a little later instead.
+    if (g_asleep || now - g_lastHandMs < 15000UL || app_shell::onSettings() || app_shell::browsing() ||
+        alarm_clock::showing() || podcast::showing() || wind_notice::showing() || knob_help::showing() ||
+        update_ui::awaitingAck() || orb_link::transferActive() || theme_pull::active()) return;
+    done = up = true;
+    cameFrom = app_shell::index();
+    diag::log("wifi: no saved network here, opening setup");
+    display::noteActivity();
+    app_shell::selectApp(app_shell::APP_SETTINGS);
+    app_shell::setCaptured(true);
+    settingsview::openWifiRescue(false);
 }
 
 // ----------------------------- WiFi setup over the cable ------------------------
@@ -5352,7 +5422,16 @@ void setup() {
     // the portal stays shut, the station side stays up, and a slow router costs a few
     // seconds of "No WiFi" instead of a night of it. The portal still opens when there is
     // nothing stored, or after Settings > Reset, which are the two times it is the answer.
-    g_wm.setEnableConfigPortal(wantWifiSetup || !haveStoredNetwork);
+    // And a third: somebody chose "Use my phone" on the WiFi question (wifi_rescue_tick).
+    g_wifiHadNetwork = haveStoredNetwork;
+    {
+        Preferences p;
+        p.begin("capsuleradar", false);
+        g_wifiPhoneBoot = p.getBool("wifiPhone", false);
+        if (g_wifiPhoneBoot) p.remove("wifiPhone");   // once: the next start is an ordinary one
+        p.end();
+    }
+    g_wm.setEnableConfigPortal(wantWifiSetup || !haveStoredNetwork || g_wifiPhoneBoot);
     // BOUNDED. There was no connect timeout at all, so autoConnect blocked for the library
     // default while the screen above promised "up to twenty seconds" — measured at about
     // forty-five on the bench. Twelve is comfortably more than a healthy association needs
@@ -5386,7 +5465,11 @@ void setup() {
     // which is what it did until now — sdcard::begin() returned false, printed one line to
     // a serial port nobody was watching, and the owner was left to work out for themselves
     // why no design would install.
-    if (!sdcard::mounted()) {
+    if (g_wifiPhoneBoot && !wantWifiSetup && g_wm.getConfigPortalActive()) {
+        app_shell::selectApp(app_shell::APP_SETTINGS);
+        app_shell::setCaptured(true);
+        settingsview::openWifiRescue(true);
+    } else if (!sdcard::mounted()) {
         app_shell::selectApp(app_shell::APP_SETTINGS);
         app_shell::setCaptured(true);
         settingsview::openNoSdCardNotice(wantWifiSetup);   // chains into WiFi setup if that is owed too
@@ -5779,6 +5862,7 @@ void loop() {
                                app_shell::name(), app_shell::browsing(), app_shell::captured());
         input_router::dispatch((int)kd, pressed);           // same 3-mode routing the sim uses
     }
+    wifi_rescue_tick();                                      // no saved network here: offer the setup
     input_router::tick();                                    // a settling rock, resolved without new input
 #if TOUCH_SWIPE_ENABLED
     {   // Face down, the glass is against the table: nothing it reports is a person.

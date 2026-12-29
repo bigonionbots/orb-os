@@ -278,6 +278,8 @@ void host_wifi_settings_hold() {}
 const char *host_wifi_failure_text() { return "No answer in time."; }
 int host_wifi_known_names(char[][33], int) { return 0; }
 void host_wifi_connected_reboot() {}
+bool host_wifi_phone_ready() { return true; }
+void host_wifi_phone_restart() {}
 void host_factory_reset() {}
 bool host_wx_is_imperial() { return false; }
 int  host_wx_units_mode() { return 0; }

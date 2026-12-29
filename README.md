@@ -332,6 +332,10 @@ flash; after that switching is instant for as long as it stays there.
      itself where you pick your network and type the password.
 
    Once connected the Orb finds its location from your internet address and restarts.
+
+   **Taken somewhere else, or a new router?** If the Orb finds none of its saved networks within two
+   minutes of starting, it opens this same screen by itself. It keeps looking meanwhile, and the
+   screen closes again if a saved network comes back. Location and settings stay as they are.
 3. **Open the web interface.** On a phone or computer on the same WiFi, open
    **`http://theorb.local`** (or the Orb's IP address from your router). Keep it as a bookmark:
    it shows the Orb's apps with their switches, the Theme manager and a short how-to.

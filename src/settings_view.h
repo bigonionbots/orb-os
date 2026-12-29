@@ -17,6 +17,11 @@ namespace settingsview {
     // Called once from main.cpp's setup() after a fresh boot or a Reset — jumps straight
     // into WiFi setup with a first-run prompt instead of the normal menu/hint.
     void      openWifiSetupPrompt();
+    // The same screen on an Orb that HAS saved networks, none of them here. It keeps the
+    // location, and closeWifiRescue() takes it down again when a saved network comes back;
+    // false if somebody has already gone further in than the first screen.
+    void      openWifiRescue(bool phonePage);   // phonePage: "The Orb Setup" is up, say so
+    bool      closeWifiRescue();
     void      openNoSdCardNotice(bool alsoNeedsWifi);   // UX-024; push dismisses
 
     // Called once from main.cpp's setup() when a Launch Kit push left a custom

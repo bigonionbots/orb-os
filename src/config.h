@@ -176,6 +176,10 @@
 #define LIVECAM_TURN_MS     300          // knob still for this long = that camera; longer than a rock's reversal
 #define LIVECAM_LABEL_MS    3000         // the camera's name stays over a live picture this long
 #define LIVECAM_URL_MAX     160          // longest URL kept, terminator included
+// An Orb taken somewhere else knows only networks that are not there. After this long without
+// one since it started, the WiFi setup opens by itself (wifi_rescue_tick in main.cpp).
+#define WIFI_RESCUE_AFTER_MS   120000UL   // a slow router that takes longer closes it again
+#define WIFI_PHONE_IDLE_MS     600000UL   // phone setup nobody uses: restart and look for the saved networks again
 #define LIVECAM_JPEG_MAX    (256 * 1024) // largest frame accepted: 1280x720 traffic cameras run 60-160 KB; three buffers, PSRAM
 #define LIVECAM_CONNECT_MS  3000         // TCP connect timeout
 #define LIVECAM_ANSWER_MS   15000        // first reply; go2rtc starts ffmpeg + RTSP on demand, which is slow
