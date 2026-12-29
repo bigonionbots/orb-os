@@ -4,9 +4,9 @@ name: Release firmware
 # Release (a single .bin makers can flash with esptool or the web flasher):
 #   git tag v1.0.0 && git push origin v1.0.0
 
+# This fork: by hand only. Its notes describe Zion's site and a WiFi update this build lacks, and
+# it would write them over a release made by hand.
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
 
 permissions:

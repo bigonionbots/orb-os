@@ -4,7 +4,7 @@
   <a href="https://zionbrock.com/orb"><img src="https://img.shields.io/badge/The%20Orb-zionbrock.com%2Forb-B5713E" alt="The Orb"></a>
   <img src="https://img.shields.io/badge/board-ESP32--S3%20round%20AMOLED-E7352C?logo=espressif&logoColor=white" alt="Board: ESP32-S3 round AMOLED">
   <a href="LICENSE"><img src="https://img.shields.io/badge/code-MIT-2088FF" alt="License: MIT"></a>
-  <a href="https://github.com/Techtobi83/orb-os/releases/latest"><img src="https://img.shields.io/github/v/release/Techtobi83/orb-os?label=release&color=B5713E" alt="Latest release"></a>
+  <a href="https://github.com/bigonionbots/orb-os/releases/latest"><img src="https://img.shields.io/github/v/release/bigonionbots/orb-os?label=release&color=B5713E" alt="Latest release"></a>
 </p>
 
 Firmware for **The Orb**, a round-AMOLED desk instrument: a clock, a live flight tracker
@@ -54,7 +54,7 @@ them can be taken or left on its own.
   <b><a href="#-themes">Themes</a></b> ·
   <b><a href="#-the-web-interface">Web interface</a></b> ·
   <b><a href="#-settings-on-the-orb">Settings</a></b> ·
-  <b><a href="https://github.com/Techtobi83/orb-os/releases/latest">Latest release</a></b>
+  <b><a href="https://github.com/bigonionbots/orb-os/releases/latest">Latest release</a></b>
 </p>
 
 ## Contents
@@ -82,7 +82,7 @@ them can be taken or left on its own.
 | **Night** | Themes with a night dial from sunset to sunrise; a night mode (half brightness, no sound) at hours you choose |
 | **Two languages** | English or German for everything on screen, umlauts included |
 | **Web interface** | **`http://theorb.local`**: every app on or off, Theme manager, language, alarm, radio stations, night mode, WiFi, flight tracker and location, camera, MeshCore node, podcast feed, and a short how-to |
-| **Install page** | [techtobi83.github.io/orb-os](https://techtobi83.github.io/orb-os/): firmware and themes over USB from Chrome or Edge, settings kept |
+| **Install page** | [bigonionbots.github.io/orb-os](https://bigonionbots.github.io/orb-os/): the firmware over USB from Chrome or Edge, everything on the Orb kept |
 | **Updates** | The Orb checks GitHub once a day and says when there is a newer release |
 
 ## 🧭 The apps
@@ -99,7 +99,7 @@ at sunrise (2.42), taken from the forecast for your location: lit windows, stars
 light, the northern sky behind the Tagesring's hands, Santa's sleigh over a snowed-in village, a fire
 behind RustyIron's gears. The seconds can be a hand or a glint running round the ring. An Orb without a
 theme shows a plain face with two hands and the time in figures; the built-in Aviator and Imperial Signal
-dials went in 2.48 to make room for new apps (install a theme from the [install page](https://techtobi83.github.io/orb-os/)).
+dials went in 2.48 to make room for new apps (see [Themes](#-themes) to install one).
 
 <p align="center"><img src="docs/img/night-dials.jpg" width="900" alt="Day and night dials of six themes: Tagesring (by night the northern sky with the Pole Star at the centre and green lume on indices and hands), Adventsring (by night Santa's sleigh with Rudolph across the stars over a snowed-in village), Apfelfunk (by night silver glass in front of a deep blue night sky), Sauerland (hills and the Astenturm at dawn, then stars, lit windows and the tower light), Lüneburg (brick gables and the Old Crane mirrored in the Ilmenau, then lamps and windows on the water) and Rheintal (the Drachenfels and the Siebengebirge across the Rhine, then the floodlit Drachenburg and lights on the river)"></p>
 
@@ -304,14 +304,11 @@ them can be rebuilt or changed.
 </details>
 
 **Installing themes.** All of them sit on the card side by side (at most 16); choose one under
-Settings → Theme. Three ways to get them there:
+Settings → Theme. Two ways to get them there:
 
-1. **The install page** <https://techtobi83.github.io/orb-os/>, part **Designs aufspielen**: tick
-   the themes, click **Aufspielen**, and they go onto the SD card over the USB cable. It also lists
-   what is on the Orb, to switch to a theme or delete one.
-2. **Over WiFi:** every release carries each theme as an `.orb` file. Open
+1. **Over WiFi:** the [release](https://github.com/bigonionbots/orb-os/releases/latest) carries each theme as an `.orb` file. Open
    `http://theorb.local/install`, choose the file, press **Wear**.
-3. **By hand:** copy a folder from [`themes/`](themes/) to `/themes/` on the card.
+2. **By hand:** copy a folder from [`themes/`](themes/) to `/themes/` on the card.
 
 The first start after a theme change takes about 20 seconds while the artwork is prepared in
 flash; after that switching is instant for as long as it stays there.
@@ -321,9 +318,9 @@ flash; after that switching is instant for as long as it stays there.
 **You need:** the Orb (a Waveshare ESP32-S3-Touch-AMOLED-1.75) with a microSD card in it, a USB-C
 **data** cable, and a computer with **Chrome or Edge**. Nothing to install.
 
-1. **Flash the firmware.** Open <https://techtobi83.github.io/orb-os/>, connect the Orb, click
-   **Orb aktualisieren**, pick the port (`USB JTAG/serial debug unit`), **Connect**, and wait for
-   **Fertig**. The Orb restarts by itself. If the port does not appear, hold the **BOOT** button,
+1. **Flash the firmware.** Open <https://bigonionbots.github.io/orb-os/>, connect the Orb, click
+   **Update my Orb**, pick the port (`USB JTAG/serial debug unit`), **Connect**, and wait for
+   **Done**. The Orb restarts by itself. If the port does not appear, hold the **BOOT** button,
    tap **RESET**, release BOOT and try again.
 2. **WiFi.** On its first start the Orb says *The Orb needs WiFi* and offers two ways:
    - **Choose a network here:** turn to your network, push, then type the password with the knob
@@ -343,8 +340,8 @@ flash; after that switching is instant for as long as it stays there.
    it exactly: Settings → Location → **Search city** on the Orb, or tap the map at
    `http://theorb.local/legacy`.
 5. **Language.** Settings → Language (or **Sprache** on `theorb.local`) → English or Deutsch.
-6. **Themes.** Back on the install page, **Designs aufspielen**: tick the themes you like and click
-   **Aufspielen**, then choose one to wear. (Or later over WiFi, see [Themes](#-themes).)
+6. **Themes.** Download the `.orb` files you like from the [release](https://github.com/bigonionbots/orb-os/releases/latest), open
+   `http://theorb.local/install`, choose one and press **Wear**.
 7. **Optional apps.** Livestream and MeshCore start switched off, because they need your camera
    address or repeater first. Set those on the [web interface](#-the-web-interface), where each
    app's page has its on/off switch (or Settings → Apps on the Orb).
@@ -356,7 +353,7 @@ on the Orb or in the browser.
 
 The Orb asks GitHub once a day whether there is a newer release and says so under
 **Settings → Check for update** and on its web page. To install it, open the
-[install page](https://techtobi83.github.io/orb-os/) again and click **Orb aktualisieren**.
+[install page](https://bigonionbots.github.io/orb-os/) again and click **Update my Orb**.
 **WiFi, settings and themes are kept**: the page writes only the bootloader, the partition table
 and the app, erases nothing else, and checks every piece against the MD5 the Orb computes. It is a
 small page of its own on [esptool-js](https://github.com/espressif/esptool-js) (`tools/pages/`,
@@ -367,11 +364,11 @@ The Orb cannot update itself over WiFi: this build has one app slot, the second 
 
 ### Install this fork by hand
 
-1. **Download** from the [latest release](https://github.com/Techtobi83/orb-os/releases/latest),
-   under *Assets*: `orb-os-<version>-full.bin`, and the `.orb` files of the themes you want.
+1. **Download** from the [latest release](https://github.com/bigonionbots/orb-os/releases/latest),
+   under *Assets*: `orb-os-<version>-full-dio.bin`, and the `.orb` files of the themes you want.
 2. **Flash in the browser:** open Espressif's web flasher at
    <https://espressif.github.io/esptool-js/>, plug the Orb in, click **Connect** and pick its port.
-   Set *Flash Address* to **`0x0`**, choose `orb-os-<version>-full.bin`, click **Program**, and wait
+   Set *Flash Address* to **`0x0`**, choose `orb-os-<version>-full-dio.bin`, click **Program**, and wait
    a minute or two. The Orb restarts and asks for WiFi.
 3. **Themes:** once the Orb is on WiFi, open **`http://theorb.local/install`**, click **Choose a
    .orb file** and pick the theme's `.orb`; then press **Wear**.
@@ -379,12 +376,7 @@ The Orb cannot update itself over WiFi: this build has one app slot, the second 
 Good to know:
 - The full image **erases WiFi and settings**; set them up once afterwards. To update later
   without losing them, use the install page, or flash `orb-os-<version>-app.bin` at **`0x10000`**.
-- From the command line: `esptool.py --chip esp32s3 write_flash 0x0 orb-os-<version>-full.bin`.
-- **Screen stays black after flashing?** If the serial log (115200 baud, e.g. the web flasher's
-  *Console*) repeats `ets_loader.c 78` and `TG0WDT_SYS_RST`, your board's flash chip does not take
-  the faster QIO mode. Click **Erase Flash**, then flash `orb-os-<version>-full-dio.bin` at
-  **`0x0`**: the same firmware in DIO mode, no difference in use. The install page always writes
-  the DIO bootloader.
+- From the command line: `esptool.py --chip esp32s3 write_flash 0x0 orb-os-<version>-full-dio.bin`.
 - **Do not update from Orb Studio**: its flasher would replace this fork with Zion's firmware.
   Flashing Zion's firmware the same way takes you back at any time.
 

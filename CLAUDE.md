@@ -111,7 +111,7 @@ glass, per-slot typefaces, text controls, margins, version keys, capability leve
    worktree expected at `../orb-os-pages`, and needs the `-full-dio.bin` image: a QIO
    bootloader header boot-loops some boards.
 
-Pushing a `v*` tag also starts `.github/workflows/release.yml`.
+`.github/workflows/release.yml` runs by hand only in this fork; its release notes are Zion's.
 
 Commit subjects for a versioned change read `2.47.0: what it does for the owner`. User-facing
 changes update README.md too.
