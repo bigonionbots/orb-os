@@ -25,7 +25,8 @@
 //
 // Frames must be baseline JPEG: TJpgDec cannot do progressive, and ffmpeg's mjpeg encoder
 // only produces baseline. Any size works: the picture is zoomed to fill the round screen
-// and what overhangs is cut off (see prepare_for). The best source is one already 466 wide
+// and what overhangs is cut off, or with setFit() until all of it is inside the circle
+// (see prepare_for). The best source is one already 466 wide
 // or tall, e.g. go2rtc with ffmpeg -vf scale=466:262, so little zooming is needed.
 //
 // TJpgDec is one global object, shared with photo_client and cloud_image_client. Decoding
@@ -83,6 +84,7 @@ namespace {
     lv_color_t *s_pix    = nullptr;   // its buffer, same lifetime
     lv_obj_t   *s_msg    = nullptr;   // "CONNECTING" / "NO SIGNAL", over the last frame
     lv_obj_t   *s_name   = nullptr;   // which camera this is, for a moment after it is chosen
+    lv_obj_t   *s_count  = nullptr;   // "2/3" under it, "" when it is the only one
     uint32_t    s_nameAt = 0;
     bool        s_blank  = false;     // the picture in the canvas is another camera's: clear it
 
@@ -449,7 +451,7 @@ namespace {
 
     // ---- LVGL side (core 1) ------------------------------------------------------------
 
-    // The picture FILLS the round screen: it is scaled until both sides reach 466, centred,
+    // The picture FILLS the round screen unless the owner asked for all of it (s_fit): it is scaled until both sides reach 466, centred,
     // and whatever overhangs is cut off. A 16:9 frame therefore loses its left and right
     // edges rather than showing black bars above and below. TJpgDec only scales down, and
     // only by powers of two, so the frame is decoded at its own size into s_src and then
@@ -461,6 +463,14 @@ namespace {
     // open; as file-scope arrays they were internal RAM for the life of the firmware.
     int16_t    *s_mapX   = nullptr;   // canvas column -> s_src column, SCREEN_W entries
     int16_t    *s_mapY   = nullptr;   // canvas row    -> s_src row, SCREEN_H entries
+    bool        s_fit    = false;     // the whole picture inside the circle, black around it
+    bool        s_fitted = false;     // what the maps were made for
+    int         s_picX0 = 0, s_picX1 = 0, s_picY0 = 0, s_picY1 = 0;   // where on the canvas it lies
+    int         s_frameR = 0;         // the theme's frame: the camera circle's radius (frame_prepare)
+    const uint16_t *s_frame = nullptr;     // 466x466 RGB565, or nullptr for no frame
+    // How far from the centre a corner may be. Not quite the edge: the pixel shift moves the
+    // picture by up to four pixels, and the glass's rim hides the outermost ones.
+    float fit_radius() { return (s_frame ? s_frameR : SCREEN_W / 2) - 5.0f; }
 
     bool jpg_out(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bmp) {
         for (int j = 0; j < h; ++j) {
@@ -475,7 +485,7 @@ namespace {
 
     // Size the scratch buffer and the lookup tables for frames of w x h. Only when it changes.
     bool prepare_for(int w, int h) {
-        if (w == s_srcW && h == s_srcH && s_src) return true;
+        if (w == s_srcW && h == s_srcH && s_src && s_fitted == s_fit) return true;
         if (!s_mapX) s_mapX = (int16_t *)heap_caps_malloc((SCREEN_W + SCREEN_H) * sizeof(int16_t), MALLOC_CAP_SPIRAM);
         if (!s_mapX) { diag::log("livecam PSRAM alloc for the maps failed"); return false; }
         s_mapY = s_mapX + SCREEN_W;
@@ -487,17 +497,24 @@ namespace {
             if (!s_src) { diag::log("livecam PSRAM alloc for a %dx%d frame failed", w, h); s_srcW = s_srcH = 0; return false; }
         }
         s_srcW = w; s_srcH = h;
-        // Cover: the larger of the two ratios, so neither side falls short of the screen.
-        const float f = fmaxf((float)SCREEN_W / w, (float)SCREEN_H / h);
+        // Fill: the larger of the two ratios, so neither side falls short of the screen.
+        // Whole: until the corners touch the circle.
+        s_fitted = s_fit;
+        const float f = s_fitted ? 2.0f * fit_radius() / sqrtf((float)w * w + (float)h * h)
+                                 : fmaxf((float)SCREEN_W / w, (float)SCREEN_H / h);
+        const int pw = s_fitted ? (int)(w * f) : SCREEN_W, ph = s_fitted ? (int)(h * f) : SCREEN_H;
+        s_picX0 = (SCREEN_W - pw) / 2; s_picX1 = s_picX0 + pw;
+        s_picY0 = (SCREEN_H - ph) / 2; s_picY1 = s_picY0 + ph;
         for (int x = 0; x < SCREEN_W; ++x) {
-            int sx = (int)((x + 0.5f - SCREEN_W / 2.0f) / f + w / 2.0f);
+            int sx = (int)floorf((x + 0.5f - SCREEN_W / 2.0f) / f + w / 2.0f);
             s_mapX[x] = (int16_t)(sx < 0 ? 0 : sx >= w ? w - 1 : sx);
         }
         for (int y = 0; y < SCREEN_H; ++y) {
-            int sy = (int)((y + 0.5f - SCREEN_H / 2.0f) / f + h / 2.0f);
+            int sy = (int)floorf((y + 0.5f - SCREEN_H / 2.0f) / f + h / 2.0f);
             s_mapY[y] = (int16_t)(sy < 0 ? 0 : sy >= h ? h - 1 : sy);
         }
-        Serial.printf("[livecam] frames are %dx%d, zoomed %.2fx to fill the screen\n", w, h, f);
+        Serial.printf("[livecam] frames are %dx%d, zoomed %.2fx to %s\n", w, h, f,
+                      s_fitted ? "fit in the circle" : "fill the screen");
         return true;
     }
 
@@ -506,8 +523,6 @@ namespace {
     // camera's and everything either side of it is copied from the plate, so the cost is two
     // memcpy per row rather than a test per pixel.
     plate_sprite::Plate s_frameArt { "livecam_plate.png", "livecam_frame" };
-    const uint16_t *s_frame = nullptr;     // 466x466 RGB565, or nullptr for no frame
-    int     s_frameR = 0;                  // the camera circle's radius
     // The camera's span on row y. Worked out per row, per frame (466 square roots, nothing
     // next to a JPEG decode), not kept in a table: a table here was 1.8 KB of internal RAM
     // held for the life of the firmware, and internal RAM is what the downloads run out of.
@@ -544,15 +559,32 @@ namespace {
         }
     }
 
+    // The decoded frame in s_src onto the canvas, black where it does not reach.
+    void paint() {
+        for (int y = 0; y < SCREEN_H; ++y) {
+            lv_color_t *out = s_pix + (size_t)y * SCREEN_W;
+            if (y < s_picY0 || y >= s_picY1) { memset(out, 0, SCREEN_W * sizeof(lv_color_t)); continue; }
+            const uint16_t *row = s_src + (size_t)s_mapY[y] * s_srcW;
+            memset(out, 0, s_picX0 * sizeof(lv_color_t));
+            for (int x = s_picX0; x < s_picX1; ++x) out[x].full = row[s_mapX[x]];
+            memset(out + s_picX1, 0, (SCREEN_W - s_picX1) * sizeof(lv_color_t));
+        }
+        frame_apply();
+        lv_obj_clear_flag(s_canvas, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_invalidate(s_canvas);
+    }
+
     void draw_frame(const uint8_t *jpg, uint32_t len) {
         uint16_t w = 0, h = 0;
         if (TJpgDec.getJpgSize(&w, &h, (uint8_t *)jpg, len) != JDR_OK || !w || !h) {
             diag::log("livecam frame is not a readable baseline JPEG");
             return;
         }
-        // Decode smaller when the frame is at least twice what filling the screen needs.
+        // Decode smaller when the frame is at least twice what it is shown at.
+        const float need = s_fit ? 2.0f * fit_radius() : SCREEN_H;
+        const float have = s_fit ? sqrtf((float)w * w + (float)h * h) : (w < h ? w : h);
         uint8_t scale = 1;
-        while (scale < 8 && (w < h ? w : h) / (scale * 2) >= SCREEN_H) scale *= 2;
+        while (scale < 8 && have / (scale * 2) >= need) scale *= 2;
         if (!prepare_for(w / scale, h / scale)) return;
 
         TJpgDec.setJpgScale(scale);
@@ -561,14 +593,7 @@ namespace {
         const JRESULT jr = TJpgDec.drawJpg(0, 0, (uint8_t *)jpg, len);
         if (jr != JDR_OK) { diag::log("livecam decode fail (jr=%d)", (int)jr); return; }
 
-        for (int y = 0; y < SCREEN_H; ++y) {
-            const uint16_t *row = s_src + (size_t)s_mapY[y] * s_srcW;
-            lv_color_t *out = s_pix + (size_t)y * SCREEN_W;
-            for (int x = 0; x < SCREEN_W; ++x) out[x].full = row[s_mapX[x]];
-        }
-        frame_apply();
-        lv_obj_clear_flag(s_canvas, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_invalidate(s_canvas);
+        paint();
     }
 
     // Only called when there is no recent picture: a reconnect the viewer cannot see is not
@@ -613,6 +638,8 @@ namespace {
         if (named == lv_obj_has_flag(s_name, LV_OBJ_FLAG_HIDDEN)) {
             if (named) lv_obj_clear_flag(s_name, LV_OBJ_FLAG_HIDDEN);
             else       lv_obj_add_flag(s_name, LV_OBJ_FLAG_HIDDEN);
+            if (named && lv_label_get_text(s_count)[0]) lv_obj_clear_flag(s_count, LV_OBJ_FLAG_HIDDEN);
+            else                                        lv_obj_add_flag(s_count, LV_OBJ_FLAG_HIDDEN);
         }
         if (st != s_shown || us != s_shownUrl || (st == ST_ERROR && err != s_shownErr)) {
             if (st == ST_LIVE) lv_obj_add_flag(s_msg, LV_OBJ_FLAG_HIDDEN);
@@ -669,7 +696,14 @@ void livecamview::serviceNet() {
     s_netBusy = false;
 }
 
-void livecamview::setStream(const char *url, const char *label) {
+void livecamview::setFit(bool whole) {
+    if (whole == s_fit) return;
+    s_fit = whole;
+    // At once, from the frame there is: an https:// camera's next one is ten seconds away.
+    if (s_canvas && s_src && s_srcW && !s_blank && prepare_for(s_srcW, s_srcH)) paint();
+}
+
+void livecamview::setStream(const char *url, const char *label, const char *count) {
     if (!url) url = "";
     portENTER_CRITICAL(&s_mux);
     strncpy(s_urlNext, url, sizeof(s_urlNext) - 1);
@@ -684,7 +718,12 @@ void livecamview::setStream(const char *url, const char *label) {
     s_lastErr = 0;       // and so does the error
     s_state = ST_CONNECTING;
     s_blank = true;
-    if (s_name) lv_label_set_text(s_name, label ? label : "");
+    if (s_name) {
+        lv_label_set_text(s_name, label ? label : "");
+        lv_label_set_text(s_count, count ? count : "");
+        lv_obj_add_flag(s_name, LV_OBJ_FLAG_HIDDEN);    // the next tick puts up both, or neither
+        lv_obj_add_flag(s_count, LV_OBJ_FLAG_HIDDEN);
+    }
     s_nameAt = millis();
 }
 
@@ -717,10 +756,23 @@ void livecamview::init() {
     lv_obj_set_style_radius(s_name, 8, 0);
     lv_obj_set_style_pad_hor(s_name, 10, 0);
     lv_obj_set_style_pad_ver(s_name, 5, 0);
-    lv_obj_set_style_max_width(s_name, 260, 0);
+    lv_obj_set_style_max_width(s_name, 300, 0);
     lv_obj_set_style_max_height(s_name, 34, 0);   // one line: a long name ends in dots
     lv_obj_align(s_name, LV_ALIGN_CENTER, 0, 130);
     lv_obj_add_flag(s_name, LV_OBJ_FLAG_HIDDEN);
+
+    // Its own label under the name, so a long name ends in dots without taking the count along.
+    s_count = lv_label_create(s_screen);
+    lv_label_set_text(s_count, "");
+    lv_obj_set_style_text_color(s_count, lv_color_white(), 0);
+    lv_obj_set_style_text_font(s_count, &font_de_16, 0);
+    lv_obj_set_style_bg_color(s_count, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_count, 160, 0);
+    lv_obj_set_style_radius(s_count, 8, 0);
+    lv_obj_set_style_pad_hor(s_count, 10, 0);
+    lv_obj_set_style_pad_ver(s_count, 3, 0);
+    lv_obj_align(s_count, LV_ALIGN_CENTER, 0, 163);
+    lv_obj_add_flag(s_count, LV_OBJ_FLAG_HIDDEN);
 
     lv_timer_create(tick_cb, LIVECAM_TICK_MS, nullptr);
 
@@ -774,6 +826,7 @@ void livecamview::onExit() {
     plate_sprite::release(s_frameArt);
     lv_obj_add_flag(s_msg, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(s_name, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_count, LV_OBJ_FLAG_HIDDEN);
 }
 
 #endif // LIVECAM_ENABLED

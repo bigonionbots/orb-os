@@ -16,7 +16,10 @@ namespace livecamview {
     // Whether serviceNet() would fetch now, for the network task's stage marker.
     bool      netDue();
     // Show this camera from now on; url "" means none. `label` is shown over the picture for a
-    // moment, "" for no label. Call from the UI thread. Takes effect at once if the stream is
-    // open. Does not save anything: main.cpp's livestream functions do.
-    void      setStream(const char *url, const char *label);
+    // moment with `count` ("2/3") under it, "" for neither. Call from the UI thread. Takes effect
+    // at once if the stream is open. Does not save anything: main.cpp's livestream functions do.
+    void      setStream(const char *url, const char *label, const char *count);
+    // true: the whole picture inside the circle, black around it. false: it fills the screen and
+    // the edges are cut off. For every camera, at once; UI thread. Does not save either.
+    void      setFit(bool whole);
 }

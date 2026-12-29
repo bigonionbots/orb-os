@@ -1296,19 +1296,18 @@ static int ls_next(int from, int dir) {
     return -1;
 }
 
-// Hand the chosen camera to the app, labelled "Garden  2/3" (no count when it is the only one).
+// Hand the chosen camera to the app, labelled "Garden" over "2/3" (no count when it is the only one).
 static void ls_show() {
 #if LIVECAM_ENABLED
     if (!g_ls) return;
     const int n = ls_count();
     int pos = 0;
     for (int i = 0; i <= g_lsSel; ++i) if (g_ls[i].url[0]) ++pos;
-    char nm[40], label[60];
+    char nm[40], count[12] = "";
     if (g_ls[g_lsSel].name[0]) snprintf(nm, sizeof(nm), "%s", g_ls[g_lsSel].name);
     else                       snprintf(nm, sizeof(nm), "Stream %d", g_lsSel + 1);
-    if (n > 1) snprintf(label, sizeof(label), "%s  %d/%d", nm, pos, n);
-    else       snprintf(label, sizeof(label), "%s", g_ls[g_lsSel].name);
-    livecamview::setStream(g_ls[g_lsSel].url, label);
+    if (n > 1) snprintf(count, sizeof(count), "%d/%d", pos, n);
+    livecamview::setStream(g_ls[g_lsSel].url, n > 1 ? nm : g_ls[g_lsSel].name, count);
 #endif
 }
 
@@ -1363,6 +1362,19 @@ void host_livestream_set_slots(int n) {
     Preferences p; p.begin("capsuleradar", false); p.putInt("lsCnt", n); p.end();
 }
 
+// The whole picture inside the circle, or filling it with the edges cut off (the default, and
+// what it always did). One choice for every camera.
+static bool g_lsFit = false;
+bool host_livestream_fit() { return g_lsFit; }
+void host_livestream_set_fit(bool whole) {
+    if (whole == g_lsFit) return;
+    g_lsFit = whole;
+    Preferences p; p.begin("capsuleradar", false); p.putBool("lsFit", whole); p.end();
+#if LIVECAM_ENABLED
+    livecamview::setFit(whole);
+#endif
+}
+
 // Boot: the saved cameras. The first is secrets.h's LIVECAM_URL (usually "") until one was saved.
 static void load_livestreams() {
     g_ls = (LsCam *)heap_caps_calloc(LIVECAM_MAX, sizeof(LsCam), MALLOC_CAP_SPIRAM);
@@ -1379,6 +1391,10 @@ static void load_livestreams() {
     }
     g_lsSel = p.getInt("lsSel", 0);
     g_lsSlots = p.getInt("lsCnt", 1);
+    g_lsFit = p.getBool("lsFit", false);
+#if LIVECAM_ENABLED
+    livecamview::setFit(g_lsFit);
+#endif
     p.end();
     if (g_lsSel < 0 || g_lsSel >= LIVECAM_MAX) g_lsSel = 0;
     const int f = ls_next(g_lsSel, +1);
@@ -3701,6 +3717,7 @@ static void handleLivestream() {
             host_livestream_set(i, nm.c_str(), u.c_str());
         }
         if (g_web.hasArg("c")) host_livestream_set_slots(g_web.arg("c").toInt());
+        if (g_web.hasArg("fit")) host_livestream_set_fit(g_web.arg("fit") == "1");
     }
     g_web.setContentLength(CONTENT_LENGTH_UNKNOWN);   // sent in parts, see send_part()
     g_web.send(200, "text/html", "");
@@ -3720,6 +3737,12 @@ static void handleLivestream() {
     h += "<form method=post action=/livestream autocomplete=off>";
     const int slots = host_livestream_slots();
     how_many_html(h, de ? "Wie viele Kameras?" : "How many cameras?", slots, LIVECAM_MAX);
+    h += de ? "<label>Bild" : "<label>Picture";
+    h += "<select name=fit><option value=0>";
+    h += de ? "F&uuml;llt den Bildschirm, R&auml;nder abgeschnitten" : "Fills the screen, edges cut off";
+    h += host_livestream_fit() ? "</option><option value=1 selected>" : "</option><option value=1>";
+    h += de ? "Ganz im Kreis, schwarz drumherum" : "Whole picture in the circle, black around it";
+    h += "</option></select></label>";
     for (int i = 0; g_ls && i < LIVECAM_MAX; ++i) {
         send_part(h);
         char row[160];

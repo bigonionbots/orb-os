@@ -49,7 +49,7 @@ const Key KEYS[] = {
     // what the apps show
     {"meshId", STR}, {"pcFeed", STR}, {"pcOn", BOOL},
     {"spPlz", STR}, {"spCC", STR}, {"spLat", FLOAT}, {"spLon", FLOAT},
-    {"rdCnt", INT}, {"rdSel", INT}, {"rdVol", INT}, {"lsCnt", INT}, {"lsSel", INT},
+    {"rdCnt", INT}, {"rdSel", INT}, {"rdVol", INT}, {"lsCnt", INT}, {"lsSel", INT}, {"lsFit", BOOL},
 };
 // The numbered ones: station i is rdN<i> and rdU<i>, camera i is lsName<i> and lsUrl<i>, and
 // the first camera has no number (ls_key() in main.cpp).
