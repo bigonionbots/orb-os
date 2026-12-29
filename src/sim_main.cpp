@@ -32,6 +32,7 @@
 #include "clock_view.h"
 #include "intel_view.h"
 #include "forecast_view.h"
+#include "forecast_places.h"
 #include "ticker_view.h"
 #include "ticker.h"
 #include "app_shell.h"
@@ -816,8 +817,9 @@ static void sim_register_apps(lv_obj_t *radarScreen) {
                    nullptr, false, []() { wx_map_prepare(g_set.homeLat, g_set.homeLon, 0); ui_weather_art_attach(); ui_show_view(1); }, nullptr, !theme_style::apps().weather);
 #endif
 #if FORECAST_ENABLED
+    fcplaces::begin();      // no places, no network here: only the look
     forecastview::init();   // onEnter redraws from whatever forecast is stored by then
-    app_shell::add(forecastview::screen(), FORECAST_NAME, nullptr, nullptr, false,
+    app_shell::add(forecastview::screen(), FORECAST_NAME, nullptr, fcplaces::turn, false,
                    forecastview::onEnter, forecastview::onExit, false);
 #endif
 #if GLOBE_ENABLED

@@ -150,6 +150,9 @@ The weather from [Open-Meteo](https://open-meteo.com) as a 24-hour dial: the tem
 sky, the day ring with sunrise and sunset, and tomorrow's high, low and chance of rain. Themes can
 dress it, and those with a night dial turn it to night as well.
 
+**Other places:** up to ten more, by zip code or city, at `http://theorb.local/forecast`. Turn the knob to go
+through them; the app always opens on the Orb's own location. Each shows its own sunrise, sunset and time of day.
+
 ### 🌍 Earth
 
 The globe from space over your home with NASA's day and night imagery, the real sun with a soft
@@ -394,7 +397,8 @@ language (2.45), share the start page's light look, and the start page is ordere
 | Page | What you set there |
 |---|---|
 | **`/`** start page | Firmware, theme being worn, address, whether an update is out; every app with on/off, then the Theme manager and the Orb's own pages |
-| **`/app?s=…`** | An app's page: its on/off switch and what it does (Clock, Flight radar with a link to its settings, Weather radar, Forecast, Earth, Satellite manager) |
+| **`/app?s=…`** | An app's page: its on/off switch and what it does (Clock, Flight radar with a link to its settings, Weather radar, Earth, Satellite manager) |
+| **`/forecast`** | The Forecast app: on/off, and up to ten other places by zip code or city, each with a name of your own if you like |
 | **`/legacy`** flight tracker and device | **Your location** (tap the map or drag the pin), range, time zone, brightness, when the screen dims, sweep, airports, ground traffic, minimum altitude, military only, aircraft symbols by size, trail length, most aircraft on screen, large text, screen rotation, units, volume, alerts (new aircraft, emergencies, proximity) with a test ping, and WiFi reset |
 | **`/install`** Theme manager | Install a theme from an `.orb` file, wear or delete themes on the card |
 | **`/language`** | English or Deutsch, for the Orb and these pages (restarts the Orb) |

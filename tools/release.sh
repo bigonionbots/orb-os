@@ -81,6 +81,7 @@ pio run -e $ENV >"$TMP/build.log" 2>&1 & B=$!
   g++ -std=c++17 -Isrc tests/burnin_orbit_test.cpp -o "$TMP/t2"; "$TMP/t2"
   [ -d .pio/libdeps/native/ArduinoJson ] || pio pkg install -e native
   g++ -std=c++17 -Itests/backup_stubs -Isrc -I.pio/libdeps/native/ArduinoJson/src tests/settings_backup_test.cpp src/settings_backup.cpp -o "$TMP/t3"; "$TMP/t3"
+  g++ -std=c++17 -Itests/places_stubs -Isrc tests/forecast_places_test.cpp src/forecast_places.cpp -o "$TMP/t4"; "$TMP/t4"
   python3 tests/backup_keys_check.py
 } >"$TMP/tests.log" 2>&1 & T=$!
 OK=1

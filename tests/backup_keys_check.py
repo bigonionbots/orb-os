@@ -22,7 +22,7 @@ LEFT_OUT = {
 }
 OTHER_NAMESPACES = {"token", "owner", "fwseen", "t", "__v", "__n"}   # orbpull, orb, meshbudget, routes
 # Keys that reach put...() through a variable, and where: checked by hand.
-VARIABLE = {"main.cpp": {"k", "ks", "kp", "APP_SW[i].key"}, "radio.cpp": {"k"}, "chime_library.cpp": {"NVS_KEY"},
+VARIABLE = {"main.cpp": {"k", "ks", "kp", "APP_SW[i].key"}, "radio.cpp": {"k"}, "forecast_places.cpp": {"k"}, "chime_library.cpp": {"NVS_KEY"},
             "sat_view.cpp": {"key"}, "route_client.cpp": {"key"}, "settings_backup.cpp": {"k"}}
 TYPES = {"Bool": "BOOL", "Int": "INT", "UInt": "UINT", "UShort": "USHORT", "UChar": "UCHAR",
          "Float": "FLOAT", "Double": "DOUBLE", "String": "STR"}

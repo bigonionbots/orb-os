@@ -13,5 +13,6 @@ namespace forecastview {
     lv_obj_t* screen();       // hand to app_shell::add
     void      onEnter();      // redraw from the latest snapshot and the clock
     void      onExit();
+    void      onPlace();      // another place was chosen, or its forecast came in (loop task)
     void      onWeather();    // a new snapshot was stored (loop task)
 }

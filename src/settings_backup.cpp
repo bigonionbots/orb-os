@@ -49,14 +49,16 @@ const Key KEYS[] = {
     // what the apps show
     {"meshId", STR}, {"pcFeed", STR}, {"pcOn", BOOL},
     {"spPlz", STR}, {"spCC", STR}, {"spLat", FLOAT}, {"spLon", FLOAT},
-    {"rdCnt", INT}, {"rdSel", INT}, {"rdVol", INT}, {"lsCnt", INT}, {"lsSel", INT}, {"lsFit", BOOL},
+    {"rdCnt", INT}, {"rdSel", INT}, {"rdVol", INT}, {"lsCnt", INT}, {"lsSel", INT}, {"lsFit", BOOL}, {"fcCnt", INT},
 };
 // The numbered ones: station i is rdN<i> and rdU<i>, camera i is lsName<i> and lsUrl<i>, and
-// the first camera has no number (ls_key() in main.cpp).
+// the first camera has no number (ls_key() in main.cpp). Forecast place i is fcN<i>, fcQ<i> and
+// where it was found, fcP<i>.
 struct Series { const char *pre; int count; bool firstBare; };
 const Series SERIES[] = {
     {"rdN", radio::MAX_STATIONS, false}, {"rdU", radio::MAX_STATIONS, false},
     {"lsName", LIVECAM_MAX, true}, {"lsUrl", LIVECAM_MAX, true},
+    {"fcN", FORECAST_PLACES_MAX, false}, {"fcQ", FORECAST_PLACES_MAX, false}, {"fcP", FORECAST_PLACES_MAX, false},
 };
 
 // Every key of both lists, in order. fn returns false to stop; so does this.

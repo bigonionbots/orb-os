@@ -280,6 +280,8 @@ static const float RANGE_STEPS_KM[] = {10.0f, 20.0f, 30.0f, 50.0f, 100.0f};
 
 // ---------- Weather forecast (Open-Meteo, no API key) ----------
 #define WEATHER_REFRESH_MS  1800000UL      // 30 minutes; forecast data changes slowly
+#define FORECAST_PLACES_MAX 10             // other places in the Forecast app (forecast_places.h)
+#define FORECAST_TURN_MS    300            // knob still for this long = that place; longer than a rock's reversal
 // How long the start screen holds before it fades to the clock. Read by both the splash's
 // own timer (ui.cpp) and the end-of-setup loop that drives it (main.cpp), which used to
 // carry the same 3000 each: change one alone and the splash is cut short or the boot waits

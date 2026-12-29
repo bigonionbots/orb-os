@@ -1,5 +1,6 @@
 #pragma once
 #include <lvgl.h>
+#include "weather.h"
 // The 24-hour day ring: a track round the edge of the dial with noon at the top, today's
 // daylight lit between sunrise and sunset, the two times inside it, and a sun or moon riding
 // it at the current time. One implementation for every screen that wears it (the forecast,
@@ -30,7 +31,9 @@ namespace day_ring {
 
     // Redraw from the snapshot and the clock. Returns whether it is daytime now (between
     // today's sunrise and sunset; 06:00-18:00 when those are unknown).
-    bool update(Ring &r);
+    // `place`: another place's snapshot instead, drawn in its own local time; one that is not
+    // valid yet leaves the ring empty.
+    bool update(Ring &r, const WeatherSnapshot *place = nullptr);
 
     bool local_now(int &minutes);   // local minutes after midnight; false until the clock is set
 }

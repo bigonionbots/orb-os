@@ -85,12 +85,20 @@ void create_marker(Ring &r, lv_obj_t *parent) {
     lv_obj_add_flag(r.mark, LV_OBJ_FLAG_HIDDEN);
 }
 
-bool update(Ring &r) {
+bool update(Ring &r, const WeatherSnapshot *place) {
     WeatherSnapshot w;
-    const bool have = weather_get(w) && w.valid && w.dayCount > 0;
+    if (place) w = *place; else weather_get(w);
+    const bool have = w.valid && w.dayCount > 0;
     const WeatherDay *today = have ? &w.days[0] : nullptr;
     int now = 0;
-    const bool clock = local_now(now);
+    bool clock = local_now(now);
+    if (place) {
+        clock = clock && have;
+        const time_t there = time(nullptr) + w.utcOffsetS;
+        struct tm t;
+        gmtime_r(&there, &t);
+        now = t.tm_hour * 60 + t.tm_min;
+    }
 
     const bool sun = today && today->sunriseMin >= 0 && today->sunsetMin > today->sunriseMin;
     // Dimmed with the night pictures, so it turns at the same moment they do (and with

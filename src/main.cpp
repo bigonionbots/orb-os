@@ -62,6 +62,7 @@ extern "C" { volatile int orb_lv_psram_scope = 0; }   // declared in lv_psram_al
 #include "app_shell.h"               // "channel changer": knob flips between apps
 #include "input_router.h"            // shared knob->app_shell routing (device + sim)
 #include "touch_swipe.h"             // sideways swipe on the glass (TOUCH_SWIPE_ENABLED)
+#include "forecast_places.h"         // its other places
 #include "forecast_view.h"           // "Vorhersage", the forecast dial (FORECAST_ENABLED)
 #include "mesh_view.h"               // "MeshCore": the owner's repeater and its neighbours (MESH_ENABLED)
 #include "sat_view.h"                // "Satelliten": ISS, Tiangong, Hubble, Webb (SAT_ENABLED)
@@ -406,6 +407,7 @@ static void applyPolledAircraft(std::vector<Aircraft> &fresh, uint32_t nowMs) {
 }
 
 // ---- networking task (core 0): fetch + parse, never touches the display ----
+static bool is_imperial_region(double lat, double lon);   // below, with the units
 static bool wifi_roam_to_known();     // below, with the other WiFi credential code
 static void wifi_known_note_link();
 static void geocode_service();         // below, with the city search
@@ -528,6 +530,11 @@ static void adsb_task(void*) {
             radio::serviceNet([]() { net_stage("radio"); });
         }
         if (conn && !radio::busy()) {
+#if FORECAST_ENABLED
+            // Another place in the Forecast app: a request only when one is new or on screen.
+            net_stage("places");
+            fcplaces::service(g_settings.homeLat, g_settings.homeLon, is_imperial_region(g_settings.homeLat, g_settings.homeLon));
+#endif
             // The live aircraft feed is the primary job, so poll FIRST every cycle. That keeps
             // it refreshing even while the user taps around — a slow route/photo lookup (below)
             // can block this single network task, so it must never get ahead of the feed.
@@ -3033,6 +3040,9 @@ static void app_web_href(int slot, char *out, size_t n) {
 #if LIVECAM_ENABLED
     if (slot == app_shell::APP_LIVECAM) { snprintf(out, n, "/livestream"); return; }
 #endif
+#if FORECAST_ENABLED
+    if (slot == app_shell::APP_FORECAST) { snprintf(out, n, "/forecast"); return; }
+#endif
     if (slot == app_shell::APP_RADIO) { snprintf(out, n, "/radio"); return; }
     snprintf(out, n, "/app?s=%d", slot);
 }
@@ -3844,6 +3854,77 @@ static void handleLivestream() {
     send_part(h);
     g_web.sendContent("", 0);    // ends the page
 }
+
+// http://theorb.local/forecast: the Forecast app's other places. Two fields a row, as /radio and
+// /livestream, so the three share how_many_*. A new place is looked up by the network task a
+// moment later; until then the page asks again by itself.
+#if FORECAST_ENABLED
+static void handleForecast() {
+    const bool saved = g_web.hasArg("u0");
+    if (saved) {
+        for (int i = 0; i < FORECAST_PLACES_MAX; ++i) {
+            String nm, q;
+            if (how_many_arg(i, nm, q)) fcplaces::set(i, nm.c_str(), q.c_str());
+        }
+        if (g_web.hasArg("c")) fcplaces::setSlots(g_web.arg("c").toInt());
+    }
+    const bool de = lang::de();
+    bool looking = false;
+    fcplaces::Place pl;
+    for (int i = 0; i < FORECAST_PLACES_MAX; ++i) { fcplaces::get(i, pl); looking |= pl.state == fcplaces::LOOKING; }
+    g_web.setContentLength(CONTENT_LENGTH_UNKNOWN);   // sent in parts, see send_part()
+    g_web.send(200, "text/html", "");
+    String h;
+    h.reserve(3000);
+    h += "<!doctype html><html><head><meta charset=utf-8>"
+         "<meta name=viewport content='width=device-width,initial-scale=1'>";
+    // Only straight after a save: a reload later would throw away what somebody is typing.
+    if (looking && (saved || g_web.hasArg("w"))) h += "<meta http-equiv=refresh content='3;url=/forecast?w=1'>";
+    h += "<title>";
+    h += FORECAST_NAME;
+    h += "</title><style>" WEB_CSS "</style></head><body>";
+    app_switch_html(h, app_shell::APP_FORECAST, "/forecast");
+    h += de ? "<h2>Orte f&uuml;r die Vorhersage</h2>" : "<h2>Forecast places</h2>";
+    if (saved) h += de ? "<p class=s>Gespeichert.</p>" : "<p class=s>Saved.</p>";
+    h += de ? "<p>Am Orb w&auml;hlt Drehen in der App den Ort. Sie beginnt immer mit dem Standort des Orb, der hier nicht eingetragen werden muss.</p>"
+            : "<p>On the Orb, turn the knob in the Forecast app to change the place. It always starts with the Orb's own location, which you do not need to add here.</p>";
+    h += "<form method=post action=/forecast autocomplete=off>";
+    const int slots = fcplaces::slots();
+    how_many_html(h, de ? "Wie viele weitere Orte?" : "How many other places?", slots, FORECAST_PLACES_MAX);
+    for (int i = 0; i < FORECAST_PLACES_MAX; ++i) {
+        send_part(h);
+        fcplaces::get(i, pl);
+        char row[260];
+        snprintf(row, sizeof(row), "<fieldset%s><label>%s %d<input name=n%d maxlength=%d value=\"",
+                 i < slots ? "" : " hidden disabled", de ? "Ort" : "Place", i + 1, i, fcplaces::NAME_LEN - 1);
+        h += row;
+        html_escape_into(h, pl.name);
+        snprintf(row, sizeof(row), "\" placeholder='%s'></label><label>%s<input name=u%d maxlength=%d value=\"",
+                 de ? "Eigener Name (muss nicht sein)" : "Your own name for it (optional)",
+                 de ? "Postleitzahl oder Stadt" : "Zip code or city", i, fcplaces::QUERY_LEN - 1);
+        h += row;
+        html_escape_into(h, pl.query);
+        h += "\" placeholder='05846'></label>";
+        if (pl.state != fcplaces::EMPTY) {
+            h += "<p><small>";
+            if (pl.state == fcplaces::FOUND)        html_escape_into(h, pl.found);
+            else if (pl.state == fcplaces::UNKNOWN) h += de ? "Nicht gefunden. Bitte pr&uuml;fen." : "Not found. Please check it.";
+            else                                    h += de ? "Wird gesucht ..." : "Looking it up ...";
+            h += "</small></p>";
+        }
+        h += "</fieldset>";
+    }
+    h += de ? "<button type=submit>Speichern</button></form>" : "<button type=submit>Save</button></form>";
+    how_many_script(h);
+    send_part(h);
+    h += de ? "<p><small>Ein leeres Feld l&ouml;scht den Ort. Wetter und Ortssuche: Open-Meteo. Das Wetter f&uuml;r den Standort holt der Orb "
+              "auch, wenn diese App aus ist: die Uhr braucht es f&uuml;r Sonnenauf- und -untergang.</small></p></body></html>"
+            : "<p><small>An empty zip code removes the place. Weather and place search: Open-Meteo. The Orb fetches its own location's weather "
+              "even with this app off: the clock needs it for sunrise and sunset.</small></p></body></html>";
+    send_part(h);
+    g_web.sendContent("", 0);    // ends the page
+}
+#endif
 
 // http://theorb.local/radio: the Radio app's stations (2.47.0). One to ten, each a name and an
 // MP3 stream address; radio::setStation() checks and stores them, and a station playing right
@@ -5122,10 +5203,11 @@ void setup() {
     app_shell::add(radarScreen, theme_style::names().weather,  weather_press_cycle, nullptr, false, radar_show_weather, radar_hide_weather, !theme_style::apps().weather);
 #endif
 #if FORECAST_ENABLED
+    fcplaces::begin();
     forecastview::init();
     psram_mark("after forecastview");
-    app_shell::add(forecastview::screen(), FORECAST_NAME, nullptr, nullptr, false,
-                   forecastview::onEnter, forecastview::onExit, false);   // reads the stored forecast; no press, no turn
+    app_shell::add(forecastview::screen(), FORECAST_NAME, nullptr, fcplaces::turn, false,
+                   forecastview::onEnter, forecastview::onExit, false);   // reads the stored forecast; turn: the place
 #endif
 #if GLOBE_ENABLED
     globeview::init();
@@ -5699,6 +5781,9 @@ void setup() {
     g_web.on("/livestream", handleLivestream);   // the Livestream app's cameras
     g_web.on("/night", handleNight);             // night mode and its hours (2.43.0)
     g_web.on("/alarm", handleAlarm);             // the alarm clock (2.46.0)
+#if FORECAST_ENABLED
+    g_web.on("/forecast", handleForecast);       // the Forecast app's other places
+#endif
     g_web.on("/radio", handleRadio);             // the Radio app's stations (2.47.0)
     g_web.on("/backup", handleBackup);           // the settings to the SD card, and back
     g_web.on("/network", HTTP_GET, handleNetworkPage);          // change WiFi from a browser
@@ -5830,6 +5915,10 @@ void loop() {
     radioview::tick();              // the stream's status and title, while the page is up
 #if LIVECAM_ENABLED
     livestream_tick();              // the camera the knob settled on
+#endif
+#if FORECAST_ENABLED
+    if (fcplaces::tick(app_shell::index() == app_shell::APP_FORECAST && !g_asleep, app_shell::browsing()))
+        forecastview::onPlace();
 #endif
     if (alarm_clock::tick()) {      // the alarm went up: wake the screen, as for the podcast
         display::noteActivity();

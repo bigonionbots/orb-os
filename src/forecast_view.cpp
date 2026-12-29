@@ -1,6 +1,7 @@
 #include "forecast_view.h"
 #include "lang.h"
 #include "day_ring.h"
+#include "forecast_places.h"
 #include "weather.h"
 #include "wx_icons.h"
 #include "plate_sprite.h"
@@ -33,6 +34,7 @@ constexpr int  COND_MAX_W = 372;                     // widest condition line in
 // wide and 64 high that caps CAP_Y at 307; the text above is stacked up to make room.
 constexpr int  CAP_W = 270, CAP_H = 64, CAP_Y = 302;
 constexpr int  LOC_Y = 64, TEMP_Y = 118, COND_Y = 258; // tops of the location, temperature, condition
+constexpr int  POS_Y = 90, LOC_MAX_W = 262;            // "2/5" under the place; the widest place name inside the ring
 constexpr int  SYMBOL_Y = -4;                          // the large symbol's frame, centred on the temperature
 // The clearance above, checked rather than trusted: the centre of the capsule's rounded end,
 // plus its radius, must stay inside the circle the marker's halo never enters.
@@ -63,7 +65,7 @@ plate_sprite::Plate s_moonArt  { "forecast_moon.png",  "forecast_moon", nullptr,
 lv_obj_t *s_plate;
 bool s_inside = false;
 lv_obj_t *s_bgBase, *s_bgSun, *s_bgOver;               // large symbol: base, sun behind a cloud, layer
-lv_obj_t *s_loc, *s_temp, *s_cond;
+lv_obj_t *s_loc, *s_pos, *s_temp, *s_cond;
 lv_obj_t *s_cap, *s_capDay, *s_capBase, *s_capOver, *s_capTemp, *s_capRain;
 lv_timer_t *s_tick;
 uint32_t s_gotAt = 0;                                  // lv_tick of the last snapshot, 0 = none
@@ -221,27 +223,41 @@ long deg(float c) { return lroundf(host_wx_is_imperial() ? c * 1.8f + 32.0f : c)
 
 void refresh() {
     WeatherSnapshot w;
-    const bool have = weather_get(w) && w.valid;
+    char loc[64];
+    int pos = 1, count = 1;
+    bool stale = false, unknown = false;
+    const bool place = fcplaces::current(w, loc, sizeof(loc), pos, count, stale, unknown);   // chosen with the knob
+    if (!place) {
+        weather_get(w);
+        stale = s_gotAt && lv_tick_elaps(s_gotAt) > STALE_MS;
+    }
+    const bool have = w.valid;
+
+    // Which of how many, once there is anywhere else to turn to.
+    if (count > 1) { lv_label_set_text_fmt(s_pos, "%d/%d", pos, count); lv_obj_clear_flag(s_pos, LV_OBJ_FLAG_HIDDEN); }
+    else           lv_obj_add_flag(s_pos, LV_OBJ_FLAG_HIDDEN);
 
     // Location: whatever Settings > Location named (the town only; host_location_name cuts
     // at the first comma for every screen). Nothing named, nothing drawn.
-    char loc[64];
-    if (host_location_name(loc, sizeof(loc))) {
+    if (place || host_location_name(loc, sizeof(loc))) {
         for (char *p = loc; *p; ++p) if (*p >= 'a' && *p <= 'z') *p -= 32;   // ASCII upper; umlauts stay
+        lv_point_t ls;
+        lv_txt_get_size(&ls, loc, theme_font::forecast(0, &font_sora_19b), 5, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        lv_obj_set_width(s_loc, ls.x > LOC_MAX_W ? LOC_MAX_W : LV_SIZE_CONTENT);   // a long one ends in dots
         lv_label_set_text(s_loc, loc);
         lv_obj_clear_flag(s_loc, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_add_flag(s_loc, LV_OBJ_FLAG_HIDDEN);
     }
 
-    const bool day = day_ring::update(s_ring);   // the ring, its times and the sun/moon
+    const bool day = day_ring::update(s_ring, place ? &w : nullptr);   // the ring, its times and the sun/moon
 
     if (!have) {
         // Honest about which thing is missing: the network, or the answer.
         draw_symbol(look_for(3), day);
         lv_label_set_text(s_temp, "--°");
         lv_obj_set_style_text_color(s_temp, lv_color_hex(COL_DIM), 0);
-        lv_label_set_text(s_cond, host_wifi_connected() ? tr("Loading weather data", "Wetterdaten werden geladen") : tr("No WiFi", "Kein WLAN"));
+        lv_label_set_text(s_cond, unknown ? tr("Place not found", "Ort nicht gefunden") : host_wifi_connected() ? tr("Loading weather data", "Wetterdaten werden geladen") : tr("No WiFi", "Kein WLAN"));
         lv_obj_add_flag(s_cap, LV_OBJ_FLAG_HIDDEN);
         return;
     }
@@ -250,7 +266,6 @@ void refresh() {
     char b[64];
     snprintf(b, sizeof(b), "%ld°", deg(w.tempC));
     lv_label_set_text(s_temp, b);
-    const bool stale = s_gotAt && lv_tick_elaps(s_gotAt) > STALE_MS;
     lv_obj_set_style_text_color(s_temp, lv_color_hex(stale ? COL_DIM : COL_TEXT), 0);
     // "Bedeckt · gefühlt 21°", unless that is wider than the ring allows at this height; then
     // the condition alone, rather than a second line running into the capsule. Measured on
@@ -307,7 +322,12 @@ void init() {
 
     s_loc = label(s_scr, theme_font::forecast(0, &font_sora_19b), COL_TEXT);
     lv_obj_set_style_text_letter_space(s_loc, 5, 0);
+    lv_label_set_long_mode(s_loc, LV_LABEL_LONG_DOT);
+    lv_obj_set_height(s_loc, lv_font_get_line_height(theme_font::forecast(0, &font_sora_19b)));
+    lv_obj_set_style_text_align(s_loc, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(s_loc, LV_ALIGN_TOP_MID, 0, LOC_Y);
+    s_pos = label(s_scr, theme_font::forecast(3, &font_sora_15), COL_DIM);
+    lv_obj_align(s_pos, LV_ALIGN_TOP_MID, 0, POS_Y);
 
     s_temp = label(s_scr, theme_font::forecast(1, &font_sora_120), COL_TEXT);
     lv_obj_set_style_text_letter_space(s_temp, -3, 0);
@@ -348,6 +368,7 @@ void init() {
 lv_obj_t *screen() { return s_scr; }
 void onEnter() {
     s_inside = true;
+    fcplaces::enter();      // always opens on the Orb's own location
     if (const lv_img_dsc_t *p = plate_sprite::get(s_plateArt)) {
         lv_img_set_src(s_plate, p);
         lv_obj_set_pos(s_plate, 0, 0);
@@ -365,6 +386,7 @@ void onExit() {
     plate_sprite::release(s_sunArt);
     plate_sprite::release(s_moonArt);
 }
+void onPlace() { if (s_scr) refresh(); }
 void onWeather() {
     s_gotAt = lv_tick_get();
     if (s_scr) refresh();

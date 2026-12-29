@@ -83,6 +83,7 @@ bool weather_fetch(double lat, double lon, WeatherSnapshot &out) {
     next.windKmh = current["wind_speed_10m"] | 0.0f;
     next.windDeg = current["wind_direction_10m"] | 0;
     snprintf(next.tz, sizeof(next.tz), "%s", doc["timezone"] | "");
+    next.utcOffsetS = doc["utc_offset_seconds"] | 0;
 
     JsonArrayConst dates = daily["time"].as<JsonArrayConst>();
     JsonArrayConst codes = daily["weather_code"].as<JsonArrayConst>();

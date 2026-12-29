@@ -27,6 +27,7 @@ struct WeatherSnapshot {
     WeatherDay days[4];
     int dayCount;
     char tz[40];        // the home's IANA zone, "Europe/Berlin" (timezone=auto); "" if not sent
+    int utcOffsetS;     // that zone's offset now, summer time included
 };
 
 void weather_store(const WeatherSnapshot &snapshot);
