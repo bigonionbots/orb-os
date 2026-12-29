@@ -176,7 +176,7 @@
 #define LIVECAM_TURN_MS     300          // knob still for this long = that camera; longer than a rock's reversal
 #define LIVECAM_LABEL_MS    3000         // the camera's name stays over a live picture this long
 #define LIVECAM_URL_MAX     160          // longest URL kept, terminator included
-#define LIVECAM_JPEG_MAX    (128 * 1024) // largest frame accepted; 640x360 at -q:v 28 is ~20-40 KB
+#define LIVECAM_JPEG_MAX    (256 * 1024) // largest frame accepted: 1280x720 traffic cameras run 60-160 KB; three buffers, PSRAM
 #define LIVECAM_CONNECT_MS  3000         // TCP connect timeout
 #define LIVECAM_ANSWER_MS   15000        // first reply; go2rtc starts ffmpeg + RTSP on demand, which is slow
 #define LIVECAM_READ_MS     10000        // no complete frame for this long = stream lost
