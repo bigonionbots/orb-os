@@ -100,16 +100,14 @@ glass, per-slot typefaces, text controls, margins, version keys, capability leve
 
 ## Releasing
 
-1. Bump `FW_VERSION` in `src/config.h`. A changed binary under an old version is invisible
-   to anything that compares versions.
-2. Build with `src/secrets.h` moved aside. It is gitignored and may hold a private camera URL
-   that would otherwise be compiled into a public binary.
-3. Run the build on a real Orb before publishing it.
-4. Publish a GitHub release tagged `vX.Y.Z`, with the binaries and the `.orb` themes from
-   `tools/make-orb-bundles.py`. Orbs check this repository's latest release once a day.
-5. Update the install page with `tools/publish-pages.py`. It pushes to `gh-pages` from a
-   worktree expected at `../orb-os-pages`, and needs the `-full-dio.bin` image: a QIO
-   bootloader header boot-loops some boards.
+Commit the work, plug an Orb in, and run `tools/release.sh X.Y.Z` (`--dry-run` stops before the
+Orb and before anything is published). It bumps `FW_VERSION`, moves `src/secrets.h` aside, builds
+and runs the host tests, flashes the Orb, asks, then pushes `main`, updates the install page on
+`gh-pages` (`tools/publish-pages.py`) and creates the GitHub release with the binaries and `.orb`
+themes. The release is last on purpose: Orbs compare their version with the latest one daily.
+
+A changed binary under an old version is invisible to them. The install page needs the DIO image;
+a QIO bootloader header boot-loops some boards.
 
 `.github/workflows/release.yml` runs by hand only in this fork; its release notes are Zion's.
 
